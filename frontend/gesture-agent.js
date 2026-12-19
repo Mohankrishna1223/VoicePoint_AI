@@ -78,7 +78,6 @@ export class GestureAgent {
   }
   async start(){
     const id=this.running=Symbol()
-    const fingers=new Fingers()
     document.querySelector('#camera').setAttribute('aria-pressed','true')
     this.status('Starting camera…')
     try {
@@ -89,18 +88,36 @@ export class GestureAgent {
       await this.video.play()
       if(this.running!==id)return
       document.querySelector('#preview').hidden=false
+      this.connect(id,0)
+    }catch{if(this.running===id)this.stop('Allow camera access in Chrome.')}
+  }
+  connect(id,attempt){
+      if(this.running!==id)return
+      const fingers=new Fingers()
       const ws=this.ws=new WebSocket('ws://'+location.host+'/ws/gestures')
+      const current=()=>this.running===id && this.ws===ws
       const frame=()=>{
-        if(this.running!==id)return
+        if(!current())return
+        clearTimeout(this.watchdog)
+        this.watchdog=setTimeout(()=>{if(current())ws.close()},15000)
         this.ctx.drawImage(this.video,0,0,480,360)
         this.ctx.canvas.toBlob(blob=>{
-          if(this.running===id && blob && ws.readyState===1)ws.send(blob)
+          if(current() && blob && ws.readyState===1)ws.send(blob)
         },'image/jpeg',.78)
       }
       ws.onopen=()=>{if(this.running===id){this.status('Point with your index finger');frame()}}
-      ws.onclose=()=>{if(this.running===id)this.stop('Hand tracking disconnected. Try again.')}
+      ws.onclose=()=>{
+        if(!current())return
+        clearTimeout(this.watchdog)
+        this.cursor.hidden=true
+        this.ws=null
+        if(attempt>=6)return this.stop('Tracking unavailable. Check FastAPI and turn gestures on again.')
+        this.status('Hand tracking interrupted · reconnecting…')
+        this.retry=setTimeout(()=>this.connect(id,attempt+1),Math.min(8000,500*2**attempt))
+      }
       ws.onmessage=async event=>{
-        if(this.running!==id)return
+        if(!current())return
+        attempt=0
         const points=JSON.parse(event.data)
         this.draw(points)
         const {point,action,value}=fingers.update(points)
@@ -114,15 +131,16 @@ export class GestureAgent {
               else if(action==='right click')document.querySelector('#meo').click()
             } else {
               await this.send('point',point.join(','))
-              if(action && this.running===id)await this.send(action,value)
+              if(action && current())await this.send(action,value)
             }
           }
         } catch(error){this.status(error.message)}
         frame()
       }
-    }catch{if(this.running===id)this.stop('Allow camera access in Chrome.')}
   }
   stop(message='Camera off'){
+    clearTimeout(this.watchdog)
+    clearTimeout(this.retry)
     this.running=null
     this.ws?.close()
     this.video.srcObject?.getTracks().forEach(t=>t.stop())

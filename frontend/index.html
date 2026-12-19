@@ -1,40 +1,65 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VoicePoint — Browser control</title>
-<link rel="stylesheet" href="/frontend/style.css">
-<script type="module" src="/frontend/app.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meo • VoicePoint</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:radial-gradient(ellipse at center,#182638,#090d15 68%);color:#ebf5ff;font:16px system-ui;min-height:100svh;display:grid;place-items:center}
+main{text-align:center;width:min(92vw,420px);padding:36px 0}
+button{border:1px solid #ffffff26;color:inherit;background:#ffffff09;padding:13px 21px;border-radius:32px;cursor:pointer;font:600 15px system-ui;transition:background .2s,transform .2s}
+button:hover{transform:translateY(-2px);background:#ffffff18}
+button:focus-visible{outline:3px solid #71ecd7}
+button[aria-pressed=true]{background:#7ef3d9;color:#07151b}
+#meo{border:0;background:none;padding:6px}
+#meo svg{width:142px;overflow:visible;animation:float 4s ease-in-out infinite;filter:drop-shadow(0 10px 32px #51dfbe33)}
+#eyes{transform-origin:70px 62px;animation:blink 5s infinite}
+main:has([aria-pressed=true]) #meo svg{filter:drop-shadow(0 0 27px #51dfbe77)}
+@keyframes float{50%{transform:translateY(-9px) rotate(-3deg)}}
+@keyframes blink{0%,45%,51%,100%{transform:scaleY(1)}48%{transform:scaleY(.08)}}
+h1{font-size:34px;letter-spacing:-1.4px;margin:6px 0}
+p{color:#b5c8d9;line-height:1.6;margin:6px 0 24px}
+#heard{display:block;color:#7ef3d9;overflow-wrap:anywhere;margin:-12px 0 20px;font-size:14px}
+#heard:empty{display:none}
+#once{margin:5px 0}
+form{display:flex;gap:8px;margin:15px auto 0;max-width:330px}
+input{min-width:0;flex:1;border:1px solid #ffffff26;border-radius:22px;background:#080f1d;color:inherit;font:inherit;padding:8px 16px}
+form button{padding:10px 18px}
+small{display:block;font-size:13px;line-height:1.6;color:#96adbf;margin:20px auto 0;max-width:324px}
+#controls{animation:enter .28s ease}
+@keyframes enter{from{opacity:0;transform:translateY(8px)}}
+#preview{position:relative;width:min(240px,100%);aspect-ratio:4/3;margin:20px auto 0}
+canvas,video{position:absolute;inset:0;width:100%;height:100%;border-radius:20px}
+video{transform:scaleX(-1)}
+#cursor{position:fixed;pointer-events:none;left:-9px;top:-9px;width:18px;height:18px;background:#67efd0;border:2px solid white;box-shadow:0 0 0 7px #67efd035;border-radius:50%;transition:transform 70ms linear}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<script type="module" src="/frontend/voice-agent.js?v=2"></script>
 </head>
 <body>
-<header><div class="wrap"><strong><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="#132333"/><path d="M9 18v5m5-10v14m5-19v20m5-15v8m5-5v3" stroke="#60ebca" stroke-width="3" stroke-linecap="round"/><path d="M23 23l11 4-5 2-2 5z" fill="white"/></svg>VoicePoint</strong>
-<button id="guide"><span>?</span> Quick guide</button></div></header>
-<main class="wrap">
-<div class="heading"><div><small>CONTROL CENTER</small><h1>Browser control</h1></div>
-<button id="connect" class="primary"><i data-icon="browser"></i><b>Launch browser</b></button></div>
-<section class="grid">
-<article class="stage">
-<div class="top"><span id="status"><em></em><b>Checking…</b></span><small>SESSION &nbsp; / &nbsp; <time>00:00</time></small></div>
-<canvas id="wave" aria-hidden="true"></canvas>
-<div class="intro"><h2 id="headline">Ready when you are</h2><p id="feedback" role="status">Launch a browser to start using voice and gestures.</p></div>
-<form><i data-icon="terminal"></i><input maxlength="500" aria-label="Browser command" placeholder="Type a command…" required><button aria-label="Run command"><i data-icon="arrow"></i></button></form>
-</article>
-<div class="agents">
-<article><div class="top"><div class="icon"><i data-icon="mic"></i></div><button id="voice" class="switch" aria-label="Voice commands" role="switch" aria-checked="false"></button></div>
-<div class="sensor"><div><h3>Voice commands</h3><p id="voiceState">Microphone off</p></div><div id="bars"></div></div></article>
-<article><div class="top"><div class="icon blue"><i data-icon="hand"></i></div><button id="hand" class="switch" aria-label="Hand gestures" role="switch" aria-checked="false"></button></div>
-<div class="sensor"><div><h3>Hand gestures</h3><p id="handState">Camera off</p></div>
-<div class="preview"><video muted playsinline hidden></video><canvas id="skeleton" width="480" height="360"></canvas></div></div></article>
-</div></section>
-<div class="heading library"><h2>Command library</h2>
-<div class="tabs"><button aria-pressed="true">Voice</button><button aria-pressed="false">Gestures</button></div></div>
-<section id="commands"></section>
-<footer><i data-icon="shield"></i> Camera frames stay on this device. Voice recognition may use your browser’s online service.</footer>
+<main>
+<button id="meo" aria-label="Toggle Meo controls" aria-expanded="true" aria-controls="controls">
+<svg viewBox="0 0 140 118" aria-hidden="true">
+<defs><linearGradient id="fur" x2="0.6" y2="1"><stop stop-color="#d3fff7"/><stop offset="1" stop-color="#57d5c4"/></linearGradient></defs>
+<path d="M14 52Q6 3 20 6L48 25Q70 20 92 25L120 6Q134 3 126 52Q142 109 70 109Q-2 109 14 52" fill="url(#fur)"/>
+<rect x="23" y="36" width="94" height="59" rx="28" fill="#102031"/>
+<g id="eyes" fill="#8bffe4"><rect x="44" y="52" width="10" height="20" rx="5"/><rect x="86" y="52" width="10" height="20" rx="5"/></g>
+<path d="M61 73Q66 79 70 73Q74 79 79 73" fill="none" stroke="#8bffe4" stroke-width="3" stroke-linecap="round"/>
+</svg></button>
+<h1>Hey Meo</h1>
+<p id="status" role="status">Turn on voice, then say “Hey Meo, new tab.”</p>
+<output id="heard"></output>
+<div id="controls">
+<button id="voice" aria-pressed="false">Voice</button>
+<button id="once" hidden>Speak once</button>
+<button id="camera" aria-pressed="false">Gestures</button>
+<form id="manual"><input aria-label="Chrome command" placeholder="Type a command" maxlength="500" autocomplete="off" required><button>Run</button></form>
+<div id="preview" hidden><video playsinline muted></video><canvas id="skeleton" width="480" height="360"></canvas></div>
+<small>Keep this tab open in Chrome. Press Esc here to pause. Speech may use an online service. Camera frames stay on this device.</small>
+</div>
 </main>
-<dialog><button id="close" aria-label="Close">×</button><h2>Quick guide</h2>
-<p>1. Launch a temporary browser window. Keep this dashboard open, ideally beside it. Closing this session closes all its tabs.</p>
-<p>2. Turn on voice or gestures and allow access. Use Chrome for English speech. Commands run immediately. Use “Pause controls” or Escape on this dashboard to stop both sensors.</p>
-<p>3. Point with your index finger, keeping the other fingers curled and thumb apart. Pinch thumb to index without moving the fingertip. Release before clicking again.</p>
-<p>4. Raise index and middle fingers together. Move them up or down to scroll. Lower your hand to stop.</p>
-<p>Try “Click Wikipedia”, “Type mountains”, “Press enter”, “New tab”, “Next tab” or “Go back”. Use the command field without a microphone.</p></dialog>
-</body></html>
+<div id="cursor" hidden></div>
+</body>
+</html>

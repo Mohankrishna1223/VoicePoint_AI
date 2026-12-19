@@ -1,48 +1,36 @@
-# Hey Meo
+# VoicePoint • Hey Meo
 
-Meo listens locally on the Windows default microphone and controls regular Google Chrome windows. It uses Windows speech recognition, accessibility controls, keyboard input and mouse events. It does not need an API key, extension, camera, server or open dashboard.
+The four layers in tech_stack.xlsx are implemented in main.py, frontend/index.html, frontend/voice-agent.js and frontend/gesture-agent.js. The Python helpers handle Chrome input on Windows and MediaPipe hand landmarks. No desktop executable or separate dashboard is needed.
 
-## Start and stop
+## Run on Windows
 
-Double-click **Meo.exe**. One instance runs at a time. Look for the Meo icon in the notification area, possibly under hidden icons. The agent stays active until you say **Hey Meo, stop listening**, choose **Exit Meo** from the icon's right-click menu or sign out. It does not add itself to Windows startup.
-
-Say **Hey Meo** (pronounced “hey mee-oh”) followed by one command. You can also pause after the wake phrase, wait for the Windows chime and start a command within eight seconds. Each command returns Meo to standby. Say **cancel** during the listening window to dismiss it.
-
-Keep Chrome focused for keyboard and mouse commands. Chrome must be running at the same privilege level as Meo. If Windows blocks a focus change, bring Chrome to the front. Speech recognition is imperfect. Commands execute immediately and can change real tabs or submit forms. Avoid sensitive dictation and check the active tab before pressing Enter. Audio is processed by the installed Windows desktop recognizer. Meo does not save recordings or transcripts.
-
-## Examples
-
-Start each row with **Hey Meo**.
-
-| Goal | Say |
-| --- | --- |
-| Launch | Open Chrome |
-| Open a site in a new tab | Open YouTube, Open GitHub, Open example dot com, Visit example dot co dot in |
-| Search | Search for train schedules |
-| Manage tabs | New tab, Next tab, Previous tab, Switch to tab three, Switch to GitHub, Close tab two, Close YouTube tab, Reopen closed tab |
-| Navigate | Go back, Go forward, Refresh, Zoom in, Reset zoom, Full screen |
-| Click | Click Search, Click on Apply, Click, Right click, Double click |
-| Move | Center mouse, Move left, Move down 50 pixels, Drag right |
-| Scroll | Scroll down, Scroll up, Scroll to top, Page down |
-| Type | Type hello world, Press Enter, Press Tab, Press Shift Tab, Press Backspace, Press Escape |
-| Edit | Select all, Select word, Copy, Cut, Paste, Undo, Redo, Delete word |
-| Find | Find invoice, Press Control F, Focus address bar |
-
-Tab numbers start at one in the current window. Matching by title searches accessible Chrome windows and requires a unique match. **Open YouTube** visits the site. **Switch to YouTube** selects an existing tab. Unknown bare site names are joined without spaces and use .com. Say the full domain for another ending. Named shortcuts are in Commands.cs. Always verify the domain before signing in.
-
-**Click Search** requires a unique visible accessible control with that exact name. Custom canvas controls may need mouse movement and a plain click instead. Movement defaults to 100 pixels. The supported command grammar and keyboard shortcuts are defined in Commands.cs. The agent does not interpret unrestricted instructions or run shell commands.
-
-## Build and verify
-
-Use 64-bit Windows with .NET Framework 4.8, English (United States) desktop speech recognition, an enabled microphone and Google Chrome. Exit Meo before rebuilding.
+Use Python 3.13 and Google Chrome. In PowerShell, from this folder, create the virtual environment once if needed.
 
 ```powershell
-.\build.ps1
-.\MeoTests.exe
-.\MeoTests.exe chrome
-.\Meo.exe
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -B main.py
 ```
 
-The first test uses synthetic speech. The Chrome test temporarily takes focus and operates on a separate profile and local fixture. Leave the keyboard and mouse idle during this test. Actual microphone performance depends on the speaker and environment.
+Keep the server running. Open http://127.0.0.1:8000 in Google Chrome. Keep that tab open, enable Voice and allow microphone access. The character toggles the controls. Escape on the launcher pauses both agents. Stopping the server leaves your Chrome tabs open.
 
-Running `python main.py` also builds Meo if needed and launches it. The original gesture dashboard is optional and separate. To use it, install requirements.txt in a Python virtual environment and run `python dashboard.py`. It controls a temporary browser session at http://127.0.0.1:8010 and is not required for Meo.
+## Voice
+
+Say “Hey Meo, new tab” as a single phrase. Or say “Hey Meo” and follow it with one command within eight seconds. Say the wake phrase again for each command. To disable listening say “Hey Meo, stop listening”.
+
+- **Open YouTube**, **open example dot org**, **search for train schedules**. A bare name defaults to .com unless it has a shortcut.
+- **Switch to GitHub**, **switch to tab three**, **close tab two**, **new tab**, **next tab**, **reopen tab**. Tab numbers include the launcher. Use a unique title across Chrome windows.
+- **Go back**, **reload**, **scroll down**, **zoom in**, **press Tab**, **press Enter**, **select all**, **copy**, **paste**, **type hello world**.
+- **Click Search** targets a unique visible control with the accessible name Search. **Click**, **right click**, **double click**, **center mouse**, **move left 50 pixels** and **drag right** operate on the pointer.
+
+Keep the intended Chrome window in front. Input runs immediately. Verify the destination before typing or submitting anything. Web Speech may send audio to the browser's recognition service. Avoid sensitive dictation.
+
+## Gestures
+
+Enable Gestures to grant camera access. Point with your index finger. Bend it briefly or pinch to click. Raise index and middle fingers together, then bend just the middle finger for a right click. Move both vertically to scroll. On the launcher, the virtual cursor selects controls and a middle tap toggles the controls. In another focused Chrome tab, gestures move the system pointer. Frames go to the local MediaPipe model and are not saved.
+
+## Connection and tests
+
+A wake timeout leaves Voice enabled. Speech restarts after silence or temporary network errors. Gestures retry interrupted streams up to six times. If the tab is discarded, permissions are revoked or the camera stops, return to the launcher and enable the affected control again. Do not run with --reload for regular use because editing Python files restarts that server. Keep FastAPI bound to loopback.
+
+Run `.\.venv\Scripts\python -B test_app.py` for unit tests. The optional Chrome test needs Playwright installed in the environment and exclusive desktop focus. Set `$env:MEO_CHROME_TEST='1'` before running the test to include it. It uses a temporary Chrome profile and simulated speech and camera input.

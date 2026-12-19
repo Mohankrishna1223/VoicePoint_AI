@@ -1,5 +1,6 @@
 """Windows adapter for the Chrome window in front. Never execute user-supplied key sequences."""
 import ctypes
+import ctypes.wintypes
 import os
 import re
 import subprocess
@@ -56,9 +57,17 @@ def match_tab(names, target):
 
 
 def chrome_windows(auto):
+    from comtypes import COMError
     pids = {p.pid for p in auto.GetProcesses(False) if p.exeName.lower() == "chrome.exe"}
-    return [w for w in auto.GetRootControl().GetChildren()
-            if w.ClassName == "Chrome_WidgetWin_1" and w.ProcessId in pids]
+    windows = []
+    for w in auto.GetRootControl().GetChildren():
+        try:
+            if w.ProcessId in pids and w.ClassName == "Chrome_WidgetWin_1":
+                windows.append(w)
+        except (COMError, OSError):
+            # Transient windows may disappear between enumeration and access.
+            continue
+    return windows
 
 
 def tab_items(root):
@@ -96,26 +105,58 @@ def perform(command, value="", *, only_window=None):
             if command == "new tab" and only_window is None:
                 return launch("chrome://newtab/")
             raise ValueError("Open Google Chrome first.")
+        foreground = auto.GetForegroundWindow()
+        windows.sort(key=lambda w: w.NativeWindowHandle != foreground)
         win = windows[0]
 
         def guard():
             if auto.GetForegroundWindow() != win.NativeWindowHandle:
                 raise ValueError("Focus Chrome and try again.")
 
+        if command == "new tab" and foreground != win.NativeWindowHandle and only_window is None:
+            return launch("about:blank")
+        target_name = None
         if command in {"switch", "close"}:
             numbered = value.isdecimal() or value in NUMBERS + ["first", "last"]
             tabs = [(w, t) for w in (windows[:1] if numbered else windows) for t in tab_items(w)]
             win, tab = tabs[match_tab([t.Name for w, t in tabs], value)]
+            if command == "close" and "Meo • VoicePoint" in tab.Name:
+                raise ValueError("Keep the launcher open. Say the name of another tab.")
             win.SetActive()
             guard()
-            selection = tab.GetSelectionItemPattern()
-            selection.Select()
-            if not selection.IsSelected:
+            target_name = tab.Name
+            tab.GetSelectionItemPattern().Select()
+            # Chrome updates its document accessibility tree after the tab strip.
+            time.sleep(.25)
+            selected_tabs = [t.Name for t in tab_items(win) if t.GetSelectionItemPattern().IsSelected]
+            if selected_tabs != [target_name]:
                 raise ValueError("Could not select the tab.")
             if command == "switch":
                 return
             command = "close tab"
 
+        if command == "close tab":
+            if len(windows) > 1 and auto.GetForegroundWindow() != win.NativeWindowHandle:
+                raise ValueError("Several Chrome windows are open. Focus the one to close a tab in.")
+            if "Meo • VoicePoint" in win.Name:
+                raise ValueError("This is the launcher. Say “close” followed by another tab’s title.")
+            # Address the selected tab's own close button, even if focus moved
+            # to another application. Never send Ctrl+W outside Chrome.
+            selected = [t for t in tab_items(win) if t.GetSelectionItemPattern().IsSelected]
+            if len(selected) != 1:
+                raise ValueError("Could not identify the active tab.")
+            active = selected[0]
+            if target_name is not None and active.Name != target_name:
+                raise ValueError("The selected tab changed. Try again.")
+            if "Meo • VoicePoint" in active.Name:
+                raise ValueError("Keep the launcher open. Choose another tab.")
+            buttons = [c for c in active.GetChildren() if c.ControlTypeName == "ButtonControl"
+                       and c.Name.casefold() in ("close", "close tab")]
+            if len(buttons) == 1:
+                if not active.GetSelectionItemPattern().IsSelected:
+                    raise ValueError("The active tab changed. Try again.")
+                buttons[0].GetInvokePattern().Invoke()
+                return
         guard()
         if command == "close tab" and "Meo • VoicePoint" in win.Name:
             raise ValueError("Keep the voice launcher open. Choose another tab.")
@@ -140,8 +181,10 @@ def perform(command, value="", *, only_window=None):
         x, y = auto.GetCursorPos()
         bounds = win.BoundingRectangle
         if command == "label":
-            doc = win.DocumentControl()
-            if not doc.Exists(0.4):
+            title = win.Name.casefold()
+            doc = win.DocumentControl(Compare=lambda node, depth: not node.IsOffscreen and
+                                      node.BoundingRectangle.width() > 0 and bool(node.Name) and node.Name.casefold() in title)
+            if not doc.Exists(1):
                 raise ValueError("Open a webpage first.")
             results = [node for node, _ in auto.WalkControl(doc)
                        if node.ControlTypeName in {"ButtonControl", "HyperlinkControl", "EditControl",
