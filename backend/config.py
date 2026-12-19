@@ -15,6 +15,7 @@ class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
     port: int = Field(default=8000, ge=1, le=65535)
     model: str = Field(default="llama3.2:latest", min_length=1, max_length=128, pattern=r"^\S+$")
+    vision_model: str = Field(default="gemma3:4b", pattern=r"^[\w./:-]+$")
     ollama_port: int = Field(default=11434, ge=1, le=65535)
     model_timeout: int = Field(default=75, ge=1, le=85)
     confirm_timeout: int = Field(default=30, ge=1, le=85)

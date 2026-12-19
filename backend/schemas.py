@@ -14,5 +14,6 @@ class Step(BaseModel):
 
 
 class Task(BaseModel):
+    vision: bool = False
     text: str = Field(min_length=1, max_length=600)
     steps: list[Step] = Field(default_factory=list, max_length=5)

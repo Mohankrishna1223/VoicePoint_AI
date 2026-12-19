@@ -167,13 +167,15 @@ function run(text,requireConfirmation=false){
     return status('Working. Say “Hey Meo, stop” to interrupt.')
   }
   speaker.stop()
-  const greeting=smallTalk(key)
+  const vision=!requireConfirmation && $('vision').checked
+  const greeting=!vision && smallTalk(key)
   if(greeting){
     status('Ready for your next command.')
     return speak(greeting)
   }
   let steps
-  try {steps=requireConfirmation?[]:shortcuts(text,choices)}catch(error){status(error.message);return speak(error.message)}
+  try {steps=requireConfirmation||vision?[]:shortcuts(text,choices)}catch(error){status(error.message);return speak(error.message)}
+  if(vision)$('vision').checked=false
   choices=[]
   $('results').replaceChildren()
   $('results').hidden=true
@@ -191,7 +193,7 @@ function run(text,requireConfirmation=false){
     },90000)
   }
   watch()
-  ws.onopen=()=>{if(ws===active)ws.send(JSON.stringify({text,steps}))}
+  ws.onopen=()=>{if(ws===active)ws.send(JSON.stringify({text,steps,vision}))}
   ws.onmessage=event=>{
     if(ws!==active)return
     watch()

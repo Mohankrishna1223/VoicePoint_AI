@@ -10,13 +10,16 @@ OLLAMA = f"http://127.0.0.1:{settings.ollama_port}/api/chat"
 class Brain:
     """Local-only Ollama client with constrained JSON for planning and grounding."""
 
-    def _chat(self, instructions, content, schema):
+    def _chat(self, instructions, content, schema, image=None):
+        model = settings.vision_model if image else settings.model
         data = {
-            "model": settings.model, "stream": False, "keep_alive": "15m",
+            "model": model, "stream": False, "keep_alive": "15m",
             "messages": [{"role": "system", "content": instructions},
                          {"role": "user", "content": content}],
             "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 400},
         }
+        if image:
+            data["messages"][1]["images"] = [image]
         if schema:
             data["format"] = schema
         request = urllib.request.Request(OLLAMA, json.dumps(data).encode(),
@@ -28,8 +31,13 @@ class Brain:
                 raise ValueError
             return json.loads(text) if schema else text
         except (OSError, KeyError, ValueError, TypeError) as exc:
-            raise ValueError("Local model unavailable. Check Ollama and " + settings.model +
+            raise ValueError("Local model unavailable. Check Ollama and " + model +
                              ". Simple commands still work.") from exc
 
     async def ask(self, instructions, content, schema=None):
         return await asyncio.to_thread(self._chat, instructions, content, schema)
+
+    async def see(self, instructions, content, image, schema=None):
+        if not image or "cloud" in settings.vision_model.lower():
+            raise ValueError("A screenshot and a locally installed vision model are required.")
+        return await asyncio.to_thread(self._chat, instructions, content, schema, image)

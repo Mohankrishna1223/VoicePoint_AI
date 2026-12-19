@@ -47,6 +47,8 @@ video{transform:scaleX(-1)}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 [data-awake] #voiceState:after{content:" · Follow-up"}
 .voice-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.vision{display:inline-flex;align-items:center;gap:8px;color:#b8cad8;font-size:14px;margin-top:10px;cursor:pointer}
+#vision{accent-color:#84edd7}
 #micLevel{width:72px}
 #talkBack[aria-pressed=true]{color:#84edd7;border:1px solid #368578}
 #microphone,#noiseFilter{max-width:min(240px,80vw);font:inherit;color:#d9ecfa;background:#132632;border:1px solid #395462;border-radius:10px;padding:9px}
@@ -68,3 +70,157 @@ nav{flex-wrap:wrap}
 #results{padding:0 20px 12px}
 #results h2{font-size:13px;color:#7ef3d9;margin:15px 0 6px;text-transform:capitalize}
 #results ol{padding-left:26px;margin:0}
+
+/* iPhone / Vivo Dynamic Island overlay */
+#island{
+  position:fixed;
+  top:16px;
+  left:50%;
+  transform:translateX(-50%);
+  z-index:100;
+  height:52px;
+  width:52px;
+  padding:0;
+  border-radius:999px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:0;
+  overflow:hidden;
+  background:radial-gradient(circle at 30% 25%,#1b2638 0%,#06090f 68%,#000 100%);
+  border:1px solid rgba(132,237,215,.35);
+  box-shadow:
+    0 12px 32px rgba(0,0,0,.62),
+    0 0 22px rgba(87,213,196,.42),
+    0 0 46px rgba(99,102,241,.22),
+    inset 0 1px 1px rgba(255,255,255,.18);
+  transition:
+    width .52s cubic-bezier(.22,1.25,.36,1),
+    height .42s cubic-bezier(.22,1.25,.36,1),
+    padding .42s ease,
+    gap .38s ease,
+    border-color .35s ease,
+    box-shadow .45s ease;
+  pointer-events:none;
+  animation:island-breathe 3.2s ease-in-out infinite;
+}
+#island::before{
+  content:'';
+  position:absolute;
+  inset:1px;
+  border-radius:inherit;
+  background:linear-gradient(120deg,transparent 20%,rgba(126,243,217,.14) 50%,transparent 80%);
+  opacity:.75;
+  pointer-events:none;
+}
+.island-orb{
+  flex:0 0 28px;
+  width:28px;
+  height:28px;
+  border-radius:50%;
+  background:
+    radial-gradient(circle at 32% 30%,#e6fff9 0%,#67efd0 34%,#38bdf8 68%,#6366f1 100%);
+  box-shadow:
+    0 0 18px rgba(103,239,208,.85),
+    0 0 34px rgba(56,189,248,.55);
+  transition:transform .45s cubic-bezier(.22,1.25,.36,1);
+}
+.island-wave{
+  display:flex;
+  align-items:center;
+  gap:4px;
+  width:0;
+  opacity:0;
+  overflow:hidden;
+  transform:scaleX(.6);
+  transition:width .4s ease,opacity .3s ease,transform .4s ease;
+}
+.island-wave i{
+  display:block;
+  width:4px;
+  height:8px;
+  border-radius:999px;
+  background:linear-gradient(180deg,#a7fff0 0%,#38bdf8 55%,#818cf8 100%);
+  box-shadow:0 0 8px rgba(103,239,208,.75);
+}
+.island-label{
+  width:0;
+  opacity:0;
+  overflow:hidden;
+  white-space:nowrap;
+  font:600 14px system-ui;
+  letter-spacing:-.2px;
+  color:#f1fafb;
+  transition:width .38s ease,opacity .3s ease;
+}
+
+/* Expanded Dynamic Island states: listening, speaking, or running a task */
+[data-awake] #island,
+[data-busy] #island,
+[data-speaking] #island{
+  width:min(88vw,310px);
+  height:56px;
+  padding:0 20px 0 14px;
+  gap:14px;
+  justify-content:flex-start;
+  border-color:rgba(126,243,217,.65);
+  box-shadow:
+    0 18px 46px rgba(0,0,0,.72),
+    0 0 34px rgba(103,239,208,.48),
+    0 0 64px rgba(56,189,248,.28),
+    inset 0 1px 2px rgba(255,255,255,.24);
+  animation:none;
+}
+[data-awake] .island-wave,
+[data-busy] .island-wave,
+[data-speaking] .island-wave{
+  width:40px;
+  opacity:1;
+  transform:scaleX(1);
+}
+[data-awake] .island-label,
+[data-busy] .island-label,
+[data-speaking] .island-label{
+  width:auto;
+  opacity:1;
+}
+[data-awake] .island-orb,
+[data-speaking] .island-orb{
+  transform:scale(1.08);
+  animation:orb-glow 1.25s ease-in-out infinite;
+}
+[data-busy] .island-orb{
+  background:conic-gradient(from 0deg,#a7fff0,#38bdf8,#818cf8,#a7fff0);
+  animation:spin 1.1s linear infinite;
+}
+[data-awake] .island-wave i,
+[data-speaking] .island-wave i,
+[data-busy] .island-wave i{
+  animation:wave-bar .95s ease-in-out infinite;
+}
+.island-wave i:nth-child(2){animation-delay:.12s}
+.island-wave i:nth-child(3){animation-delay:.24s}
+.island-wave i:nth-child(4){animation-delay:.36s}
+.island-wave i:nth-child(5){animation-delay:.48s}
+
+[data-speaking] .island-wave i{
+  animation-duration:.52s;
+}
+[data-busy] .island-wave i{
+  background:linear-gradient(180deg,#7ef3d9 0%,#34d399 60%,#38bdf8 100%);
+  animation-duration:.7s;
+}
+
+@keyframes island-breathe{
+  0%,100%{box-shadow:0 12px 32px rgba(0,0,0,.62),0 0 20px rgba(87,213,196,.38),0 0 42px rgba(99,102,241,.2),inset 0 1px 1px rgba(255,255,255,.18)}
+  50%{box-shadow:0 14px 36px rgba(0,0,0,.66),0 0 32px rgba(103,239,208,.68),0 0 58px rgba(56,189,248,.36),inset 0 1px 1px rgba(255,255,255,.24)}
+}
+@keyframes orb-glow{
+  0%,100%{transform:scale(1.02)}
+  50%{transform:scale(1.14)}
+}
+@keyframes wave-bar{
+  0%,100%{height:7px}
+  50%{height:26px}
+}
+header{padding-top:78px}

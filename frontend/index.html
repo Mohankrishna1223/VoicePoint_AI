@@ -8,6 +8,11 @@
 <script type="module" src="/frontend/app.js"></script>
 </head>
 <body>
+<div id="island" aria-hidden="true">
+  <span class="island-orb"></span>
+  <span class="island-wave"><i></i><i></i><i></i><i></i><i></i></span>
+  <span class="island-label">Jarvis</span>
+</div>
 <header><strong>VoicePoint</strong><div class="voice-controls">
   <select id="microphone" aria-label="Microphone"><option value="">Default microphone</option></select>
   <label>Noise filter <select id="noiseFilter">
@@ -47,6 +52,7 @@
   <output id="answer" aria-labelledby="replyLabel" aria-live="off"></output>
 </section>
 <p id="voiceHint"></p>
+<label class="vision"><input type="checkbox" id="vision"> Use screenshot for next request</label>
 <form id="command">
   <input id="prompt" aria-label="Browser command" placeholder="Try “open YouTube”" maxlength="600" autocomplete="off" required>
   <button type="submit">Run</button>

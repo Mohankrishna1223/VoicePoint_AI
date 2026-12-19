@@ -55,20 +55,22 @@ class Orchestration(unittest.IsolatedAsyncioTestCase):
         control.assert_awaited_once_with("search:youtube", "jazz")
         self.assertEqual(events[0]["agent"], "Search")
 
-    async def test_plan_and_read(self):
+    @patch("backend.agents.context.capture_page", return_value="fixture")
+    async def test_plan_and_read(self, capture):
         calls = []
         async def control(action, value):
             calls.append(action)
             return ["Fixture text"] if action == "read page" else []
         brain = AsyncMock()
-        brain.ask.side_effect = [
+        brain.see.side_effect = [
             {"steps": [{"action": "switch", "value": "Docs"}, {"action": "answer", "value": "topic"}]},
             "A short summary."
         ]
         agent = Coordinator(Task(text="Check my documents and tell me the topic"),
                             control, AsyncMock(), AsyncMock(), brain)
         events = [event async for event in agent.run()]
-        self.assertEqual(calls, ["switch", "read page"])
+        self.assertEqual(calls, ["switch"])
+        self.assertEqual(capture.call_count, 2)
         self.assertEqual(events[-1]["items"], ["A short summary."])
         self.assertEqual([e["agent"] for e in events], ["Navigation", "Reader"])
 
@@ -81,9 +83,10 @@ class Orchestration(unittest.IsolatedAsyncioTestCase):
                 pass
         control.assert_not_awaited()
 
-    async def test_cancel_inferred_action(self):
+    @patch("backend.agents.context.capture_page", return_value="fixture")
+    async def test_cancel_inferred_action(self, capture):
         brain = AsyncMock()
-        brain.ask.return_value = {"steps": [{"action": "close tab", "value": ""}]}
+        brain.see.return_value = {"steps": [{"action": "close tab", "value": ""}]}
         control = AsyncMock()
         confirm = AsyncMock(side_effect=ValueError("cancelled"))
         agent = Coordinator(Task(text="dismiss this"), control, AsyncMock(), confirm, brain)

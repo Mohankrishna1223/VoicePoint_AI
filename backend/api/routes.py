@@ -12,6 +12,7 @@ from backend.coordinator import Coordinator
 from backend.schemas import Command, Task
 from backend.skills.chrome import perform
 from backend.services.speech import transcribe
+from backend.workflow import reset_session
 
 router = APIRouter()
 actions = asyncio.Lock()
@@ -151,6 +152,7 @@ async def task_socket(ws: WebSocket):
         while True:
             message = await ws.receive_text()
             if message == "stop":
+                reset_session()
                 return
             if waiting and message == "confirm":
                 confirmation.set()

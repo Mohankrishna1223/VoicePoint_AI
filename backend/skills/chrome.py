@@ -126,6 +126,63 @@ def perform(command, value="", *, only_window=None):
             return launch("about:blank")
         if command == "list tabs":
             return [t.Name for t in tab_items(win)]
+        if command == "page context":
+            url = ""
+            try:
+                bar = win.EditControl(Name="Address and search bar")
+                if bar.Exists(0.3):
+                    url = bar.GetValuePattern().Value or ""
+            except Exception:
+                pass
+            tabs = [t.Name for t in tab_items(win)]
+            return [{
+                "title": win.Name or "",
+                "url": url,
+                "tabs": tabs,
+                "is_launcher": "Meo • VoicePoint" in (win.Name or ""),
+            }]
+        if command == "page html":
+            from html import escape
+            url = ""
+            try:
+                bar = win.EditControl(Name="Address and search bar")
+                if bar.Exists(0.3):
+                    url = bar.GetValuePattern().Value or ""
+            except Exception:
+                pass
+            title = win.Name.casefold()
+            doc = win.DocumentControl(Compare=lambda node, depth: not node.IsOffscreen and
+                                      node.BoundingRectangle.width() > 0 and bool(node.Name) and node.Name.casefold() in title)
+            if not doc.Exists(1.5):
+                return [f'<page title="{escape(win.Name or "")}" url="{escape(url)}"></page>']
+            tag_map = {
+                "ButtonControl": "button",
+                "HyperlinkControl": "a",
+                "EditControl": "input",
+                "CheckBoxControl": "input type=\"checkbox\"",
+                "RadioButtonControl": "input type=\"radio\"",
+                "ComboBoxControl": "select",
+                "TextControl": "p",
+            }
+            lines = [f'<page title="{escape(win.Name or "")}" url="{escape(url)}">']
+            started = time.monotonic()
+            total_len = len(lines[0])
+            for node, _ in auto.WalkControl(doc):
+                if time.monotonic() - started > 3 or total_len >= 3800:
+                    break
+                kind = node.ControlTypeName
+                if kind not in tag_map or node.IsOffscreen or not node.Name:
+                    continue
+                text = escape(node.Name[:120].strip())
+                if not text:
+                    continue
+                tag = tag_map[kind]
+                close_tag = tag.split()[0]
+                line = f"  <{tag}>{text}</{close_tag}>"
+                lines.append(line)
+                total_len += len(line) + 1
+            lines.append("</page>")
+            return ["\n".join(lines)]
         if command == "close all tabs":
             closed = 0
             for _ in range(50):
@@ -244,10 +301,14 @@ def perform(command, value="", *, only_window=None):
             if not doc.Exists(2):
                 raise ValueError("Open a webpage first.")
             results = []
+            partial_results = []
+            target = re.sub(r"^(?:my|the)\s+", "", value.casefold().strip()) if command == "label" else ""
             items = []
             started = time.monotonic()
             for node, _ in auto.WalkControl(doc):
                 if time.monotonic()-started > 6:
+                    if command == "label" and (results or partial_results):
+                        break
                     if command == "label":
                         raise ValueError("Page too large to match safely. Try show controls.")
                     break
@@ -264,8 +325,13 @@ def perform(command, value="", *, only_window=None):
                 if node.IsOffscreen or not node.IsEnabled or not node.Name:
                     continue
                 if command == "label":
-                    if node.Name.casefold() == value.casefold():
+                    node_name = node.Name.casefold().strip()
+                    if node_name == target:
                         results.append(node)
+                        if kind in {"HyperlinkControl", "ButtonControl"}:
+                            break
+                    elif target and target in node_name:
+                        partial_results.append(node)
                     continue
                 token = json.dumps([win.NativeWindowHandle, doc.GetRuntimeId(), node.GetRuntimeId(), node.Name[:120]])
                 if command == "choose" and token == value:
@@ -280,8 +346,10 @@ def perform(command, value="", *, only_window=None):
                 return items
             if command == "choose" and not results:
                 raise ValueError("The page changed. Say show controls again.")
-            if len(results) != 1:
-                raise ValueError("Choose a unique visible button, link or field.")
+            if command == "label":
+                results = results or partial_results
+            if not results:
+                raise ValueError(f"Could not find a visible button, link or field matching “{value}”.")
             x, y, ok = results[0].GetClickablePoint()
             if not ok:
                 try:
