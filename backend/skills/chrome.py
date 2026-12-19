@@ -7,7 +7,7 @@ import subprocess
 import time
 import json
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
 from .keyboard import KEYS
 from .sites import SEARCH_URLS, destination
@@ -23,13 +23,73 @@ def launch(url):
     raise ValueError("Chrome installation not found.")
 
 
+# A new Chrome process can return before the new tab exposes its document.
+_youtube_launch_until = 0.0
+
+
+def _window_address(win):
+    # Read the loaded page, never a link in the page or a background tab title.
+    doc = win.DocumentControl(Compare=lambda node, depth: not node.IsOffscreen
+                              and node.BoundingRectangle.width() > 0)
+    if doc.Exists(.25):
+        pattern = doc.GetValuePattern()
+        if pattern and pattern.Value:
+            return pattern.Value
+    bar = win.EditControl(AutomationId="view_1012")
+    if bar.Exists(.25) and not bar.HasKeyboardFocus:
+        return bar.GetValuePattern().Value
+    return ""
+
+
+def _active_address(auto, only_window=None):
+    windows = chrome_windows(auto)
+    foreground = auto.GetForegroundWindow()
+    windows.sort(key=lambda w: w.NativeWindowHandle != foreground)
+    for win in windows:
+        if only_window is not None and win.NativeWindowHandle != only_window:
+            continue
+        # A separate launcher window is not the user's search destination.
+        if "Meo • VoicePoint" in win.Name:
+            continue
+        return _window_address(win)
+    return ""
+
+
+def _search_provider(only_window=None):
+    import uiautomation as auto
+    from comtypes import COMError
+
+    try:
+        with auto.UIAutomationInitializerInThread():
+            address = _active_address(auto, only_window).strip()
+        url = urlsplit(address if "://" in address else "//" + address)
+        host = (url.hostname or "").rstrip(".")
+    except (COMError, OSError, LookupError, ValueError, AttributeError):
+        host = ""
+    if host == "youtube.com" or host.endswith(".youtube.com") or host == "youtu.be":
+        return "youtube"
+    if host in {"", "localhost", "127.0.0.1"} and time.monotonic() < _youtube_launch_until:
+        return "youtube"
+    return "google"
+
+
 def perform(command, value="", *, only_window=None):
+    global _youtube_launch_until
+    if command in {"new tab", "switch", "next tab", "previous tab", "close tab",
+                   "close", "close all tabs", "new window", "back", "forward", "reopen tab"}:
+        _youtube_launch_until = 0
     if command == "open":
-        return launch(destination(value))
+        url = destination(value)
+        launch(url)
+        _youtube_launch_until = time.monotonic() + 8 if urlsplit(url).hostname in {
+            "youtube.com", "www.youtube.com", "m.youtube.com"
+        } else 0
+        return
     if command == "search" or command.startswith("search:"):
-        provider = command.partition(":")[2] or "google"
+        provider = command.partition(":")[2] or _search_provider(only_window)
         if provider not in SEARCH_URLS:
             raise ValueError("Unknown search provider.")
+        _youtube_launch_until = 0
         return launch(SEARCH_URLS[provider] + quote_plus(value))
     if command == "chrome":
         return launch("chrome://newtab/")
@@ -45,6 +105,17 @@ def perform(command, value="", *, only_window=None):
             raise ValueError("Open Google Chrome first.")
         foreground = auto.GetForegroundWindow()
         windows.sort(key=lambda w: w.NativeWindowHandle != foreground)
+        if command in {"search bar", "site home", "back", "forward"}:
+            windows = [w for w in windows if "Meo • VoicePoint" not in w.Name]
+            if not windows:
+                raise ValueError("Switch to the webpage you want to control first.")
+            if windows[0].NativeWindowHandle != foreground:
+                if not windows[0].SetActive():
+                    windows[0].SetFocus()
+                for _ in range(10):
+                    if auto.GetForegroundWindow() == windows[0].NativeWindowHandle:
+                        break
+                    time.sleep(.05)
         win = windows[0]
 
         def guard():
@@ -141,7 +212,13 @@ def perform(command, value="", *, only_window=None):
                 auto.SendKeys(KEYS["find"])
             if any(ord(c) < 32 for c in value):
                 raise ValueError("Use one line of text.")
-            for char in value:
+            # Pace short dictation without adding a per-character delay to long text.
+            interval = min(.032, 1.6 / max(1, len(value))) if command == "type" else 0
+            started = time.monotonic()
+            for index, char in enumerate(value):
+                remaining = started + index * interval - time.monotonic()
+                if remaining > 0:
+                    time.sleep(remaining)
                 guard()
                 auto.SendUnicodeChar(char)
             return
@@ -154,11 +231,17 @@ def perform(command, value="", *, only_window=None):
 
         x, y = auto.GetCursorPos()
         bounds = win.BoundingRectangle
+        if command == "site home":
+            from .search_pointer import click_home
+            return click_home(auto, win, inside)
+        if command == "search bar":
+            from .search_pointer import click_search
+            return [click_search(auto, win, inside)]
         if command in {"label", "show controls", "choose", "read page"}:
             title = win.Name.casefold()
             doc = win.DocumentControl(Compare=lambda node, depth: not node.IsOffscreen and
                                       node.BoundingRectangle.width() > 0 and bool(node.Name) and node.Name.casefold() in title)
-            if not doc.Exists(1):
+            if not doc.Exists(2):
                 raise ValueError("Open a webpage first.")
             results = []
             items = []
@@ -189,7 +272,7 @@ def perform(command, value="", *, only_window=None):
                     results.append(node)
                     break
                 items.append({"name": node.Name[:120], "role": kind.removesuffix("Control"), "token": token})
-                if len(items) >= 60:
+                if len(items) >= 80:
                     break
             if command in {"read page", "show controls"}:
                 if not items:

@@ -1,6 +1,6 @@
 # VoicePoint • Hey Meo
 
-Meo runs on Windows with Python, FastAPI, Chrome Web Speech, vanilla JavaScript and MediaPipe. Ollama supplies the local language model. The launcher shows the current agent and its results. Say “Hey Jarvis”, “Hey Jarvix” or “Hey Meo”, or type a command in the launcher. The camera stays off until enabled.
+Meo runs on Windows with Python, FastAPI, local Silero speech detection and ElevenLabs transcription, vanilla JavaScript and MediaPipe. Ollama supplies the local language model. The launcher shows the current agent and its results. Say “Hey Jarvis”, “Hey Jarvix” or “Hey Meo”, or type a command in the launcher. The camera stays off until enabled.
 
 ## Start
 
@@ -53,10 +53,12 @@ Keep the target Chrome page in front when speaking. The launcher button scans th
 
 ## Speak
 
-Say **Hey Jarvis**, **Hey Jarvix**, **Hey Meo**, **Hello Meo** or **OK Meo**. Include the command or start it within eight seconds. For 12 seconds after a command, you can say a short follow-up like “new tab”, “close this tab”, “scroll down” or “enable gestures”. Each accepted command renews the window. Say “go to sleep” to end it. Use the wake phrase again for dictation, clicks, confirmations and free-form requests. Nearby speech can trigger shortcuts during follow-up.
+Say **Hey Jarvis**, **Hey Jarvix**, **Hey Meo**, **Hello Meo** or **OK Meo**. Include the command or say it within eight seconds. If you see “Waiting for Hey Jarvis”, click **Speak command** and say “open YouTube” without the greeting. Jarvis also accepts “Jarvis, open YouTube” if Chrome misses the first word. For 12 seconds after a command, you can say a short follow-up like “new tab”, “close this tab”, “scroll down” or “enable gestures”. Each accepted command renews the window. Say “go to sleep” to end it. Use the wake phrase again for dictation, clicks, confirmations and free-form requests. Nearby speech can trigger shortcuts during follow-up.
 
 - “Hey Meo, open YouTube.” Say a domain such as “example dot org” for a particular site.
 - “Hello Meo, search YouTube for jazz lessons.” Site searches support YouTube, GitHub, Google and Wikipedia.
+- “Jarvis, back to home page” goes back one step in the current tab. “Jarvis, forward page” moves forward one step. To click the website’s Home control, say “Jarvis, click Home”.
+- With YouTube active, say “Jarvis, search for jazz lessons” to open YouTube results. Say “Jarvis, search Google for jazz lessons” to override it. Other pages default to Google.
 - “OK Meo, switch to GitHub then show controls.” Say “Hey Meo, choose two” to select the second item. Use “list tabs” to see tab titles. Tab numbers include Meo.
 - “Hey Meo, summarize this article.” The reader uses up to 20 visible text snippets from the active page. Results appear in the Meo tab. Spoken feedback uses available local English synthesis voices.
 - “Hey Meo, new tab”, “close tab two”, “reopen tab”, “go back”, “scroll down”, “zoom in”, “press Enter”, “type hello world”, “click Search”, “move left 50 pixels”.
@@ -72,7 +74,7 @@ The voice module filters wake phrases and parses exact shortcuts. A task WebSock
 
 Exact commands can execute immediately. Inferred typing, tab closure, Enter, inferred destinations or searches absent from the request, and model-selected controls require “Hey Meo, confirm” within 30 seconds. Say “Hey Meo, cancel” to decline. Review the target before confirming. Recognition and model errors are possible. Avoid sensitive dictation and transactions.
 
-Chrome's speech service may process audio online while waiting for a wake phrase. Meo sends activated requests to the local server. Camera frames go to local MediaPipe. Only requests needing language reasoning send text to the local Ollama endpoint. The agent doesn't capture screenshots. Content hidden behind custom canvas controls or missing accessibility labels may be unavailable.
+Set ELEVENLABS_API_KEY in .env for transcription. Chrome sends clips of up to 15 seconds to the local server. Silero filters non-speech locally. The server sends detected speech to ElevenLabs, including speech before the wake phrase. Nearby voices may also pass the filter. Press Esc to mute. The noise filter defaults to Strong. Choose Very strong in noisy rooms or Normal if quiet speech is missed. The portal uses browser speech synthesis for spoken replies. Camera frames go to local MediaPipe. Only requests needing language reasoning send text to the local Ollama endpoint. The agent doesn't capture screenshots. Content hidden behind custom canvas controls or missing accessibility labels may be unavailable.
 
 ## Verify
 

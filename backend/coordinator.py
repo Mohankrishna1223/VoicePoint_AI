@@ -86,10 +86,30 @@ class Coordinator:
 
     async def run(self):
         inferred = not self.request.steps
+        text = self.request.text.strip()
+        if (inferred and re.match(
+                r"^(?:who|why|when|where|what|how|explain|tell me|describe|can you explain|"
+                r"could you explain|can you tell me)\b", text, re.I)
+                and not re.search(r"\b(?:tabs?|this page|current page|this site|on screen|"
+                                  r"this article|this website|my screen|this video|selected text)\b", text, re.I)):
+            await self.report("Jarvis", "Thinking…")
+            answer = await self.brain.ask(
+                "You are Jarvis, a friendly voice assistant. Answer conversationally in one "
+                "or two short sentences suitable for speaking aloud. Use plain text. You "
+                "cannot see the screen, browse, or perform actions in this conversation.",
+                text,
+            )
+            yield {"agent": "Jarvis", "action": "answer", "parallel": False,
+                   "items": [answer], "warning": None}
+            return
         corrected_text, corrected_steps = autocorrect_command(self.request.text)
         if corrected_text and corrected_text.lower() != self.request.text.strip().lower():
             await self.report("Autocorrect", f"“{self.request.text}” → “{corrected_text}”")
-        steps = self.request.steps or corrected_steps or await self.plan(corrected_text)
+        if corrected_steps and corrected_steps[0].action == "site home":
+            # Older portals send "home page" as a label or a domain.
+            steps = corrected_steps
+        else:
+            steps = self.request.steps or corrected_steps or await self.plan(corrected_text)
         source_text = corrected_text or self.request.text
         # An "open YouTube, then search" plan should stay on YouTube.
         if len(steps) >= 2 and steps[0].action == "open" and steps[1].action == "search":
@@ -118,7 +138,10 @@ class Coordinator:
             if any(s.action in {"close", "close tab", "close all tabs", "type", "enter"} or
                    (s.action in {"open", "search"} and literal(s.value) not in literal(source_text))
                    for s in steps):
-                await self.confirm("Then ".join(f"{s.action} {s.value}. " for s in steps))
+                if len(steps) == 1 and steps[0].action == "close all tabs":
+                    await self.confirm("Close all tabs in this Chrome window except VoicePoint?")
+                else:
+                    await self.confirm("Then ".join(f"{s.action} {s.value}. " for s in steps))
         async for result in dispatch(self, routes):
             yield result
         _record_context(source_text, [step for _, step in routes])

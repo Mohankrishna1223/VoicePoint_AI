@@ -45,18 +45,19 @@ class Integration(unittest.IsolatedAsyncioTestCase):
                 "--use-fake-ui-for-media-stream"])
             try:
                 ui = browser.pages[0]
-                await ui.add_init_script("""window.SpeechRecognition=class {
-                    start(){window.rec=this;window.starts=(window.starts||0)+1;this.onstart()} abort(){}
-                };window.WebSocket=class extends WebSocket {
+                await ui.add_init_script("""window.WebSocket=class extends WebSocket {
                     constructor(url){super(url);window.stream=this}
-                }""")
+                }
+                window.AudioWorkletNode=class extends GainNode {
+                    constructor(context){super(context);this.port=window.rec={}}
+                }
+                """)
+                async def transcript(route):
+                    data = route.request.post_data_buffer or b""
+                    await route.fulfill(json={"text": data.decode()})
+                await ui.route("**/api/transcribe", transcript)
                 await ui.goto(url)
                 await expect(ui.locator("#voiceState")).to_have_text("Listening")
-                self.assertEqual(await ui.evaluate("window.starts"), 1)
-                # A transient error may arrive without an end event.
-                await ui.evaluate("rec.onerror({error:'network'})")
-                await expect(ui.locator("#status")).to_contain_text("Hello Meo", timeout=5000)
-                self.assertEqual(await ui.evaluate("window.starts"), 2)
                 await ui.evaluate("document.title='MeoTestWindow'+Date.now()")
                 title = await ui.title()
                 await asyncio.sleep(.5)
@@ -82,22 +83,18 @@ class Integration(unittest.IsolatedAsyncioTestCase):
                     return result
 
                 async def say(words):
-                    await ui.evaluate("""words=>rec.onresult({resultIndex:0,results:[
-                      {0:{transcript:words},isFinal:true}]})""", words)
+                    await ui.evaluate("words=>rec.onmessage({data:new TextEncoder().encode(words)})", words)
 
                 with patch.object(routes, "perform", side_effect=isolated) as handler:
                     await say("new tab")
                     await asyncio.sleep(.15)
                     handler.assert_not_called()
-                    await expect(ui.locator("#heard")).to_have_text("")
+                    await expect(ui.locator("#heard")).to_have_text("“new tab”")
                     async with browser.expect_page(timeout=10000) as opened:
-                        await ui.evaluate("""rec.onresult({resultIndex:0,results:[{
-                          length:2, 0:{transcript:'Hey male open example dot org'},
-                          1:{transcript:'Hey Meo, open example dot org'},isFinal:true}]})""")
+                        await say("Hey Meo, open example dot org")
                     site=await opened.value
                     await expect(site).to_have_url(url+"/health")
                     await expect(ui.locator("#status")).to_contain_text("Sent to Chrome · open")
-                    await ui.evaluate("rec.onend()")
                     await expect(ui.locator("#voiceState")).to_have_text("Listening")
                     await say("close this tab")
                     await expect(ui.locator("#status")).to_have_text("Sent to Chrome · close tab")
@@ -174,7 +171,7 @@ class Integration(unittest.IsolatedAsyncioTestCase):
                 await expect(ui.locator("#status")).to_contain_text("reconnecting")
                 await expect(ui.locator("#status")).to_have_text("Point with your index finger",timeout=10000)
                 await say("Hey Meo disable gestures")
-                self.assertEqual(await ui.locator("button,input").count(), 0)
+                await expect(ui.locator("#prompt")).to_be_visible()
                 for _ in range(3):
                     await expect(ui.locator("#voiceState")).to_have_text("Listening")
                     await say("Hey Meo enable gestures")

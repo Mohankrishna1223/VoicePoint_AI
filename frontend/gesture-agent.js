@@ -55,6 +55,15 @@ export class Fingers {
 }
 
 export class GestureAgent {
+  clickPortal(x,y){
+    const target=document.elementFromPoint(x,y)?.closest('button,input,a[href],textarea,select')
+    if(!target || target.matches(':disabled')){
+      this.status('Point at a button or field, then pinch.')
+      return
+    }
+    target.focus({preventScroll:true})
+    target.click()
+  }
   constructor(send,status) {
     this.send=send
     this.status=status
@@ -190,7 +199,8 @@ export class GestureAgent {
         const x=point[0]*(innerWidth-1),y=point[1]*(innerHeight-1)
         this.cursor.style.transform='translate('+x+'px,'+y+'px)'
         if(document.hasFocus() && document.visibilityState==='visible'){
-          if(action)this.status('Detected · '+action)
+          if(action==='click')return this.clickPortal(x,y)
+          if(action==='right click')return this.status('Right-click is available on other Chrome tabs.')
           if(action?.startsWith('scroll'))document.querySelector('#results').scrollBy(0,action==='scroll up'?-30:30)
         } else {
           await this.send('point',point.join(','))

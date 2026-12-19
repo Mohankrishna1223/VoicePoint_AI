@@ -21,13 +21,22 @@ const aliases = {
 }
 const direct = new Set(('show controls|read page|list tabs|new window|downloads|history|bookmark|next match|previous match|new tab|close tab|close all tabs|next tab|previous tab|reopen tab|back|forward|reload|zoom in|zoom out|reset zoom|address bar|full screen|select word|select line|delete word|scroll to top|scroll to bottom|page up|page down|shift tab|copy|paste|cut|select all|undo|redo|find|enter|esc|tab|backspace|space|delete|home|end|left|right|up|down|click|right click|double click|center mouse|scroll up|scroll down|chrome|stop listening|pause controls|cancel').split('|'))
 
-// Web Speech can split the name into syllables or add punctuation.
-export const wake = /^(?:(?:um|uh|ah|and|so|well|now)[,.\s-]+)*(?:hey|hello|hi|okay|o[. ]*k\.?)[,.\s!-]+(?:jarvi[sx]|meow|mayo|milo|neo|leo|m[ie]o|m[ie]a|m(?:ee?|i|ay)[ .-]*oh?|m[ .-]+e[ .-]+o)\b[.,!?:\s-]*/i
-export const standby = 'Say “Hey Jarvis, workspace overview” or “Hey Jarvis, open YouTube”'
+// Speech recognition can split the name into syllables or add punctuation.
+export const wake = /^(?:(?:um|uh|ah|and|so|well|now)[,.\s-]+)*(?:(?:hey|hello|hi|okay|o[. ]*k\.?)[,.\s!-]+(?:jarvi[sx]|meow|mayo|milo|neo|leo|m[ie]o|m[ie]a|m(?:ee?|i|ay)[ .-]*oh?|m[ .-]+e[ .-]+o)|jar[ .-]*(?:vis{1,2}|ves|viz|vice|vix|vish))\b[.,!?:\s-]*/i
+export const standby = 'Say “Jarvis”, “Hey Jarvis, workspace overview” or “Hey Jarvis, open YouTube”'
+export function normalizeWake(text){
+  return text.trim().replace(/^[“"‘'…\s-]+/,'')
+    .replace(/^(?:(?:hey|hi|hello|okay|ok)[,.:!?\s–—-]*)?jar[ .-]*(?:vis{1,2}|ves|viz|vice|vix|vish)\b[.,!?:\s–—-]*/i,'Hey Jarvis ')
+    .trim()
+}
 export function parseCommand(text) {
   const raw = text.trim().replace(/^please[,\s]+/i,'').replace(/[.,?!]+$/,'').trim().replace(/\s+/g,' ')
   const key = raw.toLowerCase().replace(/^press /,'').replace(/^ctrl /,'control ')
   const action = Object.hasOwn(aliases,key) ? aliases[key] : key
+  if(/^(?:(?:go|move) )?(?:back(?:wards?)?(?: (?:one )?page| to (?:the )?(?:home ?page|previous page))?|(?:to )?(?:the )?previous page)$/.test(key))return {action:'back'}
+  if(/^(?:(?:go|move) )?(?:forwards?(?: (?:one )?page| to (?:the )?next page)?|(?:to )?(?:the )?next page)$/.test(key))return {action:'forward'}
+  if(/^(?:click(?: on)?|select|open|go to) (?:the )?(?:youtube )?home(?: ?page)?(?: button| link| icon)?$/.test(key))return {action:'site home'}
+  if(/^(?:click(?: on)?|focus|select) (?:the )?search ?(?:bar|box|field|button|icon)$/.test(key))return {action:'search bar'}
   if (direct.has(action)) return {action}
   if (action === 'switch') return {action, value:key.split(' ')[0]}
   const choice=key.match(/^(?:choose|click number|select number) (\w+)$/)
@@ -52,8 +61,19 @@ export function parseCommand(text) {
 }
 
 const $ = id => document.getElementById(id)
+export function smallTalk(key){
+  if(/^(?:can you hear me|are you there|are you listening)$/.test(key))return "Yes, I can hear you. What would you like me to do?"
+  if(/^(hi|hello|hey|good morning|good evening|good afternoon)$/.test(key))return 'Hello! What can I help you with?'
+  if(/^(how are you( doing)?|how is it going|how's it going)$/.test(key))return "I'm doing well, thanks for asking. How can I help?"
+  if(/^(who are you|what is your name|what's your name)$/.test(key))return "I'm Jarvis, your voice assistant. I can answer questions and help you control Chrome."
+  if(/^(thank you|thanks|thanks a lot)$/.test(key))return "You're welcome!"
+  if(/^(what can you do|help)$/.test(key))return 'I can open websites, manage tabs, read a page, or answer a question. What would you like to try?'
+}
+
 export class VoiceAgent {
-  constructor(run, report, transcript=()=>{}) {
+  constructor(run, report, transcript=()=>{}, speak=()=>{}) {
+    this.windowId=0
+    this.speak=speak
     this.run=run; this.report=report; this.transcript=transcript; this.until=0
   }
   arm(now=Date.now(),follow=false,duration=null) {
@@ -63,138 +83,215 @@ export class VoiceAgent {
     this.until=now+ms
     if(typeof document!=='undefined')document.body.dataset.awake='yes'
     if(!follow)this.report('Listening…')
-    this.sleep=setTimeout(()=>this.disarm(),ms)
+    this.sleep=setTimeout(()=>{
+      const waiting=this.testing
+      this.disarm(true)
+      if(waiting)this.report('Mic test timed out. Click Test mic to try again.')
+    },ms)
   }
-  disarm(){
+  disarm(expired=false){
     clearTimeout(this.sleep)
+    this.testing=false
+    if(!expired){
+      this.pendingWake=0
+      this.windowId++
+    }
     this.until=0
     this.follow=false
     if(typeof document!=='undefined')delete document.body.dataset.awake
-    this.transcript('')
   }
-  hear(text, now=Date.now()) {
-    const phrase=text.trim()
-    if(!phrase)return
+  listenOnce(testing=false){
+    if(!this.capture || this.context?.state!=='running'){
+      this.report('Start voice first, then click Speak command.')
+      return
+    }
+    this.disarm()
+    this.capture.port.postMessage({reset:true})
+    this.testing=testing
+    this.arm(Date.now(),false,testing?20000:8000)
+    this.report(testing?'Say a phrase now. Mic test only, no action will run.':'Say one command now, for example “open YouTube”.')
+  }
+  hear(text, now=Date.now(), captured=null) {
+    if(captured && captured.id!==this.windowId)return
+    let phrase=text.trim()
+    if(this.isEcho?.(phrase))return
+    // Show the recognizer's original words before wake matching or command correction.
+    if(phrase)this.transcript(phrase)
+    if(this.testing || captured?.testing){
+      this.disarm()
+      this.report(phrase?'Mic test complete. No action sent.':'No clear speech. Check the microphone selection.')
+      return
+    }
+    if(!phrase){
+      if(now<this.until)this.hint?.('No clear speech detected. Try speaking closer to the microphone.')
+      return
+    }
+    if(/^hey[,.!?]*$/i.test(phrase)){
+      this.pendingWake=now+2500
+      return
+    }
+    if(now<this.pendingWake && /^jarvis\b/i.test(phrase))phrase='Hey '+phrase
+    this.pendingWake=0
+    if(this.confirming){
+      const reply=normalizeWake(phrase).replace(wake,'').trim().replace(/[.,!?]+$/,'')
+      if(/^(?:yes|yeah|yep|confirm|confirmed|yes[,]? (?:please|confirm|go ahead|do it)|proceed|go ahead|do it|ok|okay)$/i.test(reply))return this.run('confirm')
+      if(/^(?:no|nope|cancel|stop|no[,]? cancel)$/i.test(reply))return this.run('cancel')
+      return
+    }
+    // Short-name bulk requests must go through confirmation, never direct execution.
+    if(/^jar[ .-]*(?:vis{1,2}|ves|viz|vice|vix|vish)\b/i.test(phrase)
+      && /\bclose (?:all|other)\b/i.test(phrase)){
+      const request=normalizeWake(phrase).replace(wake,'').trim()
+      if(this.requestBulkClose && /^(?:please )?close (?:all (?:the |other )?|other )tabs[.!?]*$/i.test(request))
+        return this.requestBulkClose()
+      this.hint?.('Say “Hey Jarvis” before closing multiple tabs.')
+      return
+    }
+    phrase=normalizeWake(phrase)
     const hasWake=wake.test(phrase)
-    if (!hasWake && (now>=this.until || globalThis.speechSynthesis?.speaking)) return
+    const saved=captured && captured.armed && captured.turn===this.turn
+    const follow=saved?captured.follow:this.follow
+    if(!hasWake && now>=this.until && !saved){
+      this.hint?.('Say “Hey Jarvis” before a command.')
+      return
+    }
+    if(!hasWake && follow && globalThis.speechSynthesis?.speaking)return
+    if(!hasWake && !follow)phrase=phrase.replace(/^i(?:['’]?m| am) listening[.,!? ]+/i,'').trim()
+    if(!phrase)return
     const command=phrase.replace(wake,'').trim()
-    if(!command)return this.arm(now)
+    if(!command){
+      if(!this.follow && now<this.until)return
+      this.arm(now)
+      this.speak("I'm listening.")
+      return
+    }
+    if(!hasWake && !follow && /^i(?:['’]?m| am) listening$/i.test(command))return
     // Only accept known controls during follow-up. Keep ambient speech out of the planner.
-    if(!hasWake && this.follow && !isFollowUp(command))return
+    if(!hasWake && follow && !isFollowUp(command))return this.hint?.('Repeat the command with “Hey Jarvis”.')
+    this.turn=(this.turn||0)+1
     this.arm(now,true)
     this.run(command)
   }
-  start() {
+  async start(){
     if(this.enabled)return
-    this.Speech=window.SpeechRecognition || window.webkitSpeechRecognition
-    if(!this.Speech)return this.report('Open Meo in Chrome to enable voice.')
     this.enabled=true
-    this.failures=0
-    this.report('Starting microphone…')
-    this.listen()
+    const session=this.session=new AbortController()
+    const current=()=>!session.signal.aborted
+    const fail=error=>{
+      if(current())this.stop(error.name==='NotAllowedError'
+        ? 'Allow microphone access and click Start voice.'
+        : 'Voice off · '+error.message)
+    }
+    const decode=async clip=>{
+      const response=await fetch('/api/transcribe',{
+        method:'POST',headers:{'Content-Type':'application/octet-stream'},
+        body:clip,signal:AbortSignal.any([session.signal,AbortSignal.timeout(45000)])
+      })
+      if(!response.ok)throw Error((await response.json()).detail || 'Speech recognition unavailable')
+      return (await response.json()).text
+    }
+    this.state('Starting voice')
+    this.report('Starting speech detection…')
+    try{
+      await decode(new Int16Array())
+      if(!current())return
+      this.state('Waiting for microphone')
+      this.report('Allow microphone access if Chrome asks.')
+      const selector=$('microphone')
+      const deviceId=selector.value
+      const stream=await navigator.mediaDevices.getUserMedia({
+        audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:false,
+          ...(deviceId?{deviceId:{exact:deviceId}}:{})}
+      })
+      if(!current())return stream.getTracks().forEach(track=>track.stop())
+      this.stream=stream
+      const mic=stream.getAudioTracks()[0]
+      navigator.mediaDevices.enumerateDevices().then(devices=>{
+        if(!current())return
+        const inputs=devices.filter(d=>d.kind==='audioinput' && d.deviceId && d.deviceId!=='default')
+        selector.replaceChildren(new Option(deviceId?'Default microphone':mic.label||'Default microphone',''),
+          ...inputs.map(d=>new Option(d.label,d.deviceId)))
+        selector.value=deviceId
+      }).catch(()=>{ /* The default stream still works without a device list. */ })
+      mic.onended=()=>fail(Error('Microphone disconnected. Click Start voice to reconnect.'))
+      mic.onmute=()=>{if(current())this.state('Microphone muted')}
+      mic.onunmute=()=>{if(current())this.state('Listening')}
+      const context=this.context=new AudioContext({sampleRate:16000})
+      await context.audioWorklet.addModule('/frontend/speech-capture.js')
+      if(!current())return
+      const capture=this.capture=new AudioWorkletNode(context,'speech-capture',{channelCount:1,channelCountMode:'explicit'})
+      capture.port.postMessage({filter:$('noiseFilter').value})
+      capture.onprocessorerror=()=>fail(Error('Microphone processing stopped. Reload to reconnect.'))
+      let queue=Promise.resolve()
+      capture.port.onmessage=({data})=>{
+        if(!current())return
+        if(typeof data.level==='number'){
+          $('micLevel').value=data.level
+          return
+        }
+        const received=Date.now()
+        const captured={id:this.windowId,turn:this.turn,armed:received<this.until,follow:this.follow,testing:this.testing}
+        queue=queue.then(async()=>{
+          if(!current())return
+          if(Date.now()-received>8000)return this.hint?.('Audio expired. Please repeat your command.')
+          this.state('Transcribing')
+          const phrase=await decode(data)
+          if(!current())return
+          this.state('Listening')
+          if(Date.now()-received>8000){
+            if(phrase && captured.id===this.windowId)this.transcript(phrase)
+            return this.hint?.('Transcription took too long. Please repeat your command.')
+          }
+          this.hear(phrase,Date.now(),captured)
+        }).catch(fail)
+      }
+      const highpass=context.createBiquadFilter()
+      highpass.type='highpass'
+      highpass.frequency.value=100
+      context.createMediaStreamSource(stream).connect(highpass).connect(capture).connect(context.destination)
+      context.onstatechange=()=>{
+        if(!current())return
+        if(context.state==='running'){
+          this.state(mic.muted?'Microphone muted':'Listening')
+        }else this.state('Paused')
+      }
+      if(context.state!=='running')this.state('Paused')
+      this.report(context.state==='running'?standby:'Click Start voice to start listening.')
+      await context.resume()
+      if(current()){
+        this.state(mic.muted?'Microphone muted':'Listening')
+        this.report(standby)
+      }
+    }catch(error){fail(error)}
   }
   state(label){
     document.body.dataset.voice=label.toLowerCase()
     $('voiceState').textContent=label
-
-  }
-  retire(){
-    const engine=this.engine
-    this.engine=null
-    clearTimeout(this.watchdog)
-    clearTimeout(this.retry)
-    if(engine){
-      engine.onstart=engine.onend=engine.onerror=engine.onresult=engine.onspeechstart=null
-      try { engine.abort() } catch {}
-    }
-  }
-  recover(interrupted){
-    if(!this.enabled)return
-    this.retire()
-    if(interrupted){
-      this.failures++
-      this.report('Speech interrupted · reconnecting…')
-    }
-    this.state('Restarting')
-    const delay=interrupted?Math.min(10000,500*2**Math.min(this.failures,5)):300
-    this.deadline=Date.now()+delay+2000
-    this.retry=setTimeout(()=>this.listen(),delay)
+    $('restartVoice').textContent=['Off','Paused'].includes(label)?'Start voice':'Restart voice'
   }
   resume(){
-    if(this.enabled && Date.now()>this.deadline)this.listen()
-  }
-  listen(){
-    if(!this.enabled)return
-    this.retire()
-    this.state('Starting')
-    let engine
-    try { engine=this.engine=new this.Speech() }
-    catch {return this.stop('Speech recognition unavailable. Try Chrome.')}
-    const current=()=>this.enabled && this.engine===engine
-    const watch=ms=>{
-      this.deadline=Date.now()+ms
-      clearTimeout(this.watchdog)
-      this.watchdog=setTimeout(()=>{if(current())this.recover(false)},ms)
-    }
-    engine.lang='en-US'
-    engine.continuous=true
-    engine.interimResults=true
-    engine.maxAlternatives=5
-    engine.onstart=()=>{
-      if(!current())return
-      this.state('Listening')
-      if(Date.now()>=this.until && !document.body.dataset.busy)this.report(standby)
-      watch(60000)
-    }
-    engine.onspeechstart=()=>{
-      if(!current())return
-      watch(20000)
-    }
-    engine.onresult=e=>{
-      if(!current())return
-      watch(60000)
-      this.failures=0
-      for(let i=e.resultIndex;i<e.results.length && current();i++){
-        const result=e.results[i]
-        const options=Array.from({length:result.length||1},(_,n)=>result[n].transcript.trim())
-        const phrase=options.find(t=>wake.test(t)) || options[0]
-        if(!phrase)continue
-        if(wake.test(phrase) || Date.now()<this.until)this.transcript(phrase)
-        if(result.isFinal){
-          this.hear(phrase)
-          if(current())watch(60000)
-        }
-      }
-    }
-    engine.onerror=e=>{
-      if(!current())return
-      if(['network','aborted','no-speech','audio-capture'].includes(e.error))return this.recover(e.error!=='no-speech')
-      if(['not-allowed','service-not-allowed'].includes(e.error)){
-        this.stop('Chrome blocked listening. Allow microphone access for this page, then reload.')
-      }else this.stop('Speech error · '+e.error+'. Check microphone access.')
-    }
-    engine.onend=()=>{if(current())this.recover(false)}
-    watch(15000)
-    try {engine.start()} catch(error){
-      if(error.name==='NotAllowedError')this.stop('Allow microphone access in Chrome, then reload.')
-      else this.recover(true)
-    }
+    if(this.context?.state==='suspended')this.context.resume()
   }
   stop(message='Microphone off'){
     this.enabled=false
-    this.retire()
+    this.session?.abort()
+    this.stream?.getTracks().forEach(track=>track.stop())
+    this.stream=null
+    this.context?.close()
+    this.context=null
+    this.capture=null
+    $('micLevel').value=0
+    this.transcript('')
     this.disarm()
     this.state('Off')
     this.report(message)
   }
 }
-
-
-
 export const cameraOn=/^(?:please )?(?:enable|activate|start|turn on|switch on|use|open) (?:the )?(?:hand |finger )?(?:gestures?|tracking|gesture (?:agent|control|tracking|recognition|detection)|camera|webcam)$/i
 export const cameraOff=/^(?:please )?(?:disable|deactivate|stop|turn off|switch off|close) (?:the )?(?:hand |finger )?(?:gestures?|tracking|gesture (?:agent|control|tracking|recognition|detection)|camera|webcam)$/i
 function isFollowUp(text){
   const key=text.toLowerCase().replace(/[.,!?]+$/,'').trim()
+  if(smallTalk(key))return true
   if(cameraOn.test(key)||cameraOff.test(key)||key==='go to sleep')return true
   if(/^(?:confirm|confirmed|yes|yeah|yep|proceed|go ahead|do it|ok|okay|cancel|no|nope|stop)$/.test(key))return true
   try {
@@ -202,7 +299,7 @@ function isFollowUp(text){
     return steps.length===1 && ['new tab','close tab','close all tabs','close','switch','open','list tabs',
       'next tab','previous tab','reopen tab','back','forward','reload','label','click','read page',
       'scroll up','scroll down','scroll to top','scroll to bottom','zoom in','zoom out','reset zoom',
-      'show controls','cancel','stop listening','pause controls'].includes(steps[0].action)
+      'show controls','search bar','site home','cancel','stop listening','pause controls'].includes(steps[0].action)
   }catch{return false}
 }
 
@@ -216,9 +313,12 @@ export function shortcuts(text, choices=[]) {
     if(reads.length>5)throw Error('Try up to five steps at a time.')
     return reads.map(part=>part==='summarize this page'?{action:'answer',value:part}:parseCommand(part))
   }
-  const siteSearch=text.trim().match(/^(?:please )?(?:search (youtube|github|wikipedia|google) for (.+)|(?:search for|look up|find) (.+) on (youtube|github|wikipedia|google))[.!?]*$/i)
-  if(siteSearch)return [{action:'open',value:siteSearch[1]||siteSearch[4]},
+  const request=text.trim().replace(/[.!?,]+$/,'').replace(/\s+/g,' ')
+  const siteSearch=request.match(/^(?:please )?(?:search (you ?tube|github|wikipedia|google) for (.+)|(?:search(?: for)?|look up|find) (.+?)[.,!?]* (?:on|in) (you ?tube|github|wikipedia|google))$/i)
+  if(siteSearch)return [{action:'open',value:(siteSearch[1]||siteSearch[4]).replace(' ','')},
                        {action:'search',value:siteSearch[2]||siteSearch[3]}]
+  if(/^(?:please )?search (?:for )?.+/i.test(request) && !/\b(?:then|after that)\b/i.test(request))
+    return [parseCommand(request)]
   const parts=text.split(/\s+(?:and\s+)?then\s+/i)
   if(parts.length>5)throw Error('Try up to five steps at a time.')
   const steps=[]

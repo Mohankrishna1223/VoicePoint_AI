@@ -8,24 +8,51 @@
 <script type="module" src="/frontend/app.js"></script>
 </head>
 <body>
-<header><strong>VoicePoint</strong><span id="voiceState">Starting</span></header>
+<header><strong>VoicePoint</strong><div class="voice-controls">
+  <select id="microphone" aria-label="Microphone"><option value="">Default microphone</option></select>
+  <label>Noise filter <select id="noiseFilter">
+    <option value="normal">Normal</option>
+    <option value="strong" selected>Strong</option>
+    <option value="max">Very strong</option>
+  </select></label>
+  <meter id="micLevel" aria-label="Microphone level" min="0" max="1" value="0"></meter>
+  <span id="voiceState">Starting</span>
+  <button id="restartVoice">Start voice</button>
+  <button id="testMic">Test mic</button>
+  <button id="talkBack" aria-pressed="true">Talk back · On</button>
+  <button id="testVoice">Test speaker</button>
+</div></header>
 <main>
 <div id="meo"><svg viewBox="0 0 140 118" aria-hidden="true">
 <defs><linearGradient id="fur" x2="0.6" y2="1"><stop stop-color="#d3fff7"/><stop offset="1" stop-color="#57d5c4"/></linearGradient></defs>
 <path d="M14 52Q6 3 20 6L48 25Q70 20 92 25L120 6Q134 3 126 52Q142 109 70 109Q-2 109 14 52" fill="url(#fur)"/>
 <rect x="23" y="36" width="94" height="59" rx="28" fill="#102031"/>
 <g id="eyes" fill="#8bffe4"><rect x="44" y="52" width="10" height="20" rx="5"/><rect x="86" y="52" width="10" height="20" rx="5"/></g>
-<path d="M61 73Q66 79 70 73Q74 79 79 73" fill="none" stroke="#8bffe4" stroke-width="3" stroke-linecap="round"/>
+<path id="smile" d="M61 73Q66 79 70 73Q74 79 79 73" fill="none" stroke="#8bffe4" stroke-width="3" stroke-linecap="round"/>
+<ellipse id="mouth" cx="70" cy="79" rx="8" ry="6" fill="#8bffe4"/>
 </svg></div>
 <h1>Hey Jarvis</h1>
 <span id="agent">Standby</span>
 <p id="status" role="status">Starting voice… Allow microphone access if Chrome asks.</p>
-<output id="heard"></output>
+<nav id="confirmation" aria-label="Confirm task" hidden>
+  <button id="confirmTask">Confirm</button>
+  <button id="cancelTask">Cancel</button>
+</nav>
+<section class="transcript" aria-labelledby="transcriptLabel">
+  <div><strong id="transcriptLabel">You said</strong><button type="button" id="clearTranscript" hidden>Clear</button></div>
+  <output id="heard" aria-labelledby="transcriptLabel"></output>
+</section>
+<section id="reply" class="transcript" aria-labelledby="replyLabel" hidden>
+  <div><strong id="replyLabel">Jarvis</strong><button type="button" id="replay">Replay</button></div>
+  <output id="answer" aria-labelledby="replyLabel" aria-live="off"></output>
+</section>
+<p id="voiceHint"></p>
 <form id="command">
   <input id="prompt" aria-label="Browser command" placeholder="Try “open YouTube”" maxlength="600" autocomplete="off" required>
   <button type="submit">Run</button>
 </form>
 <nav aria-label="Quick commands">
+  <button id="speakCommand">Speak command</button>
   <button id="overview">Workspace overview</button>
   <button id="gestures">Enable gestures</button>
   <button id="stop">Stop</button>
@@ -34,7 +61,7 @@
 <section id="results" hidden aria-label="Chrome results"></section>
 <div id="preview" hidden><video playsinline muted></video><canvas id="skeleton" width="480" height="360"></canvas></div>
 </main>
-<footer><span>Camera · <span id="cameraState">Off</span></span><span>Speech may use Chrome’s online service. Press Esc to mute.</span></footer>
+<footer><span>Camera · <span id="cameraState">Off</span></span><span>Detected speech goes to ElevenLabs, even before “Hey Jarvis”. Press Esc to mute.</span></footer>
 <div id="cursor" hidden></div>
 </body>
 </html>

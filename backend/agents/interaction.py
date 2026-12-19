@@ -9,11 +9,14 @@ class InteractionAgent:
     name = "Interaction"
     actions = (set(KEYS) - NavigationAgent.actions) | {
         "label", "click", "right click", "double click", "choose", "type", "find text",
-        "scroll up", "scroll down", "center mouse", "locate",
+        "scroll up", "scroll down", "center mouse", "locate", "search bar", "site home",
         *(f"{verb} {direction}" for verb in ("move", "drag")
           for direction in ("up", "down", "left", "right"))}
 
     async def run(self, ctx, step):
+        if step.action == "search bar":
+            await ctx.report(self.name, "Looking for a search field on the active page…")
+            return await ctx.control("search bar", "")
         if step.action != "locate":
             return await ctx.control(step.action, step.value)
         controls = await ctx.control("show controls", "")

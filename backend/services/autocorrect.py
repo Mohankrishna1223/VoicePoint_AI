@@ -69,6 +69,9 @@ CANONICAL_COMMANDS = {
     "show tabs": ("list tabs", ""),
     "what tabs are open": ("list tabs", ""),
     "show controls": ("show controls", ""),
+    "click search bar": ("search bar", ""),
+    "click the search bar": ("search bar", ""),
+    "click on the search bar": ("search bar", ""),
     "show buttons": ("show controls", ""),
     "show links": ("show controls", ""),
     "read page": ("read page", ""),
@@ -172,6 +175,15 @@ def expand_repeated_command(text: str) -> list[Step]:
 
 def autocorrect_command(text: str) -> tuple[str, list[Step]]:
     """Return (corrected_text, steps) for high-confidence voice intents, or [] to let the planner decide."""
+    phrase = " ".join(text.lower().split()).rstrip(".!?,").removeprefix("please ")
+    direction = re.sub(r"^(?:go|move) ", "", phrase)
+    if re.fullmatch(r"back(?:wards?)?(?: (?:one )?page| to (?:the )?(?:home ?page|previous page))?|(?:to )?(?:the )?previous page", direction):
+        return phrase, [Step(action="back")]
+    if re.fullmatch(r"forwards?(?: (?:one )?page| to (?:the )?next page)?|(?:to )?(?:the )?next page", direction):
+        return phrase, [Step(action="forward")]
+    if re.fullmatch(r"(?:please )?(?:click(?: on)?|select|open|go to) (?:the )?(?:youtube )?"
+                    r"home(?: ?page)?(?: button| link| icon)?[.!?,]*", " ".join(text.split()), re.I):
+        return text, [Step(action="site home")]
     corrected = autocorrect_text(text)
     low = corrected.lower()
 
@@ -183,8 +195,19 @@ def autocorrect_command(text: str) -> tuple[str, list[Step]]:
     if repeated:
         return corrected, repeated
 
+    open_and_search = re.match(
+        r"^(?:open|visit|go to)\s+(?:the\s+)?(youtube|github|wikipedia|google)[,\s]+(?:and\s+|then\s+)?(?:search(?:\s+for)?|look\s+up|find)\s+(.+)$",
+        corrected,
+        re.I,
+    )
+    if open_and_search:
+        return corrected, [
+            Step(action="open", value=open_and_search[1].lower()),
+            Step(action="search", value=open_and_search[2].strip()),
+        ]
+
     site_search = re.match(
-        r"^(?:search\s+(youtube|github|wikipedia|google)\s+for\s+(.+)|(?:search\s+for|look\s+up|find)\s+(.+)\s+on\s+(youtube|github|wikipedia|google))$",
+        r"^(?:search\s+(youtube|github|wikipedia|google)\s+for\s+(.+)|(?:search(?:\s+for)?|look\s+up|find)\s+(.+?)[.,!?]*\s+(?:in|on)\s+(youtube|github|wikipedia|google))$",
         corrected,
         re.I,
     )

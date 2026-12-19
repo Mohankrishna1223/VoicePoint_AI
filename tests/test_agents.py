@@ -1,5 +1,6 @@
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+import sys
 
 from backend.agents import REGISTRY, build_registry
 from backend.coordinator import Coordinator
@@ -10,6 +11,42 @@ from backend.api.routes import local
 
 
 class Orchestration(unittest.IsolatedAsyncioTestCase):
+    async def test_history_voice_commands(self):
+        for text, action in [("back to home page", "back"), ("go backward one page", "back"),
+                             ("forward page", "forward"), ("go to the next page", "forward")]:
+            control = AsyncMock(return_value=[])
+            agent = Coordinator(Task(text=text), control, AsyncMock(), AsyncMock())
+            async for _ in agent.run():
+                pass
+            control.assert_awaited_once_with(action, "")
+
+    async def test_home_click_overrides_stale_domain(self):
+        for steps in ([], [Step(action="open", value="homepage")], [Step(action="label", value="home page")]):
+            control = AsyncMock(return_value=[])
+            task = Task(text="click on home page", steps=steps)
+            agent = Coordinator(task, control, AsyncMock(), AsyncMock())
+            async for _ in agent.run():
+                pass
+            control.assert_awaited_once_with("site home", "")
+
+    async def test_search_with_language_and_spoken_site_suffix(self):
+        control = AsyncMock(return_value=[])
+        task = Task(text="search for Prasad Tech in Telugu. in youtube")
+        agent = Coordinator(task, control, AsyncMock(), AsyncMock())
+        events = [event async for event in agent.run()]
+        self.assertEqual(len(events), 1)
+        control.assert_awaited_once_with("search:youtube", "Prasad Tech in Telugu")
+
+    async def test_conversation_does_not_run_browser_actions(self):
+        brain, control = AsyncMock(), AsyncMock()
+        brain.ask.return_value = "Air scatters blue light."
+        agent = Coordinator(Task(text="Why is the sky blue?"),
+                            control, AsyncMock(), AsyncMock(), brain)
+        events = [event async for event in agent.run()]
+        self.assertEqual(events[0]["items"], ["Air scatters blue light."])
+        self.assertEqual(events[0]["agent"], "Jarvis")
+        control.assert_not_awaited()
+
     async def test_site_search(self):
         control = AsyncMock(return_value=[])
         task = Task(text="open YouTube then search for jazz", steps=[
@@ -58,6 +95,39 @@ class Orchestration(unittest.IsolatedAsyncioTestCase):
 
 
 class Controls(unittest.TestCase):
+    def test_launcher_window_does_not_hide_the_browsing_window(self):
+        from types import SimpleNamespace
+        from backend.skills import chrome
+        portal = SimpleNamespace(NativeWindowHandle=1, Name="Meo • VoicePoint - Google Chrome")
+        video = SimpleNamespace(NativeWindowHandle=2, Name="YouTube - Google Chrome")
+        other = SimpleNamespace(NativeWindowHandle=3, Name="Other - Google Chrome")
+        auto = SimpleNamespace(GetForegroundWindow=lambda: 1)
+        with patch.object(chrome, "chrome_windows", return_value=[portal, video, other]), \
+                patch.object(chrome, "_window_address", side_effect=lambda w: w.Name):
+            self.assertEqual(chrome._active_address(auto), video.Name)
+            auto.GetForegroundWindow = lambda: 3
+            self.assertEqual(chrome._active_address(auto), other.Name)
+            self.assertEqual(chrome._active_address(auto, only_window=1), "")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows Chrome adapter")
+    def test_followup_search_tracks_the_current_site(self):
+        from backend.skills import chrome
+        with patch.object(chrome, "launch") as launch, patch.object(chrome, "_active_address") as address:
+            chrome.perform("open", "YouTube")
+            address.return_value = ""
+            chrome.perform("search", "jazz & blues")
+            launch.assert_called_with("https://www.youtube.com/results?search_query=jazz+%26+blues")
+            for url in ("https://www.youtube.com/watch?v=42", "m.youtube.com", "youtube.com/results"):
+                address.return_value = url
+                chrome.perform("search", "music")
+                launch.assert_called_with("https://www.youtube.com/results?search_query=music")
+            chrome.perform("search:google", "music")
+            launch.assert_called_with("https://www.google.com/search?q=music")
+            for url in ("https://example.org/", "https://youtube.com.example.org/", "chrome://newtab/"):
+                address.return_value = url
+                chrome.perform("search", "music")
+                launch.assert_called_with("https://www.google.com/search?q=music")
+
     def test_sites(self):
         self.assertEqual(destination("example dot co dot in"), "https://example.co.in/")
         self.assertEqual(destination("You Tube"), "https://youtube.com/")
@@ -118,6 +188,23 @@ class ParallelWorkflow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(results["list tabs"]["items"], ["Docs"])
 
 class LauncherSocket(unittest.TestCase):
+    def test_confirm_bulk_close_once(self):
+        from fastapi.testclient import TestClient
+        from backend.app import app
+        with patch("backend.api.routes.perform", return_value=[]) as perform:
+            with TestClient(app, base_url="http://localhost") as client:
+                with client.websocket_connect("ws://localhost/ws/task",
+                                              headers={"origin": "http://localhost"}) as ws:
+                    ws.send_json({"text":"close all tabs","steps":[]})
+                    prompt = ws.receive_json()
+                    self.assertIn("except VoicePoint", prompt["confirm"])
+                    self.assertGreater(prompt["timeout"], 0)
+                    perform.assert_not_called()
+                    ws.send_text("confirm")
+                    while not ws.receive_json().get("done"):
+                        pass
+                    perform.assert_called_once_with("close all tabs", "")
+
     def test_parallel_results_over_websocket(self):
         from threading import Barrier
         from unittest.mock import patch

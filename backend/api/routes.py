@@ -1,6 +1,8 @@
 """Only requests from the local launcher may access Chrome or the camera."""
 import asyncio
 import logging
+from threading import Event
+from pydantic import BaseModel, Field
 from contextlib import suppress
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -9,6 +11,7 @@ from backend.config import settings
 from backend.coordinator import Coordinator
 from backend.schemas import Command, Task
 from backend.skills.chrome import perform
+from backend.services.speech import transcribe
 
 router = APIRouter()
 actions = asyncio.Lock()
@@ -17,6 +20,67 @@ session = asyncio.Lock()
 
 def local(headers):
     return headers.get("origin") == "http://" + headers["host"]
+
+
+class SpokenReply(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+def _windows_voice(text, cancelled):
+    import comtypes
+    from comtypes.client import CreateObject
+    comtypes.CoInitialize()
+    try:
+        voice = CreateObject("SAPI.SpVoice", dynamic=True)
+        try:
+            voice.Speak(text, 17)  # asynchronous, plain text only
+            while not voice.WaitUntilDone(80):
+                if cancelled.is_set():
+                    voice.Speak("", 19)  # purge queued speech
+                    break
+        finally:
+            del voice
+    finally:
+        comtypes.CoUninitialize()
+
+
+@router.post("/api/speak")
+async def speak(request: Request, reply: SpokenReply):
+    if not local(request.headers):
+        raise HTTPException(403, "Use the local VoicePoint launcher.")
+    cancelled = Event()
+    job = asyncio.create_task(asyncio.to_thread(_windows_voice, reply.text, cancelled))
+    try:
+        while not job.done():
+            await asyncio.wait([job], timeout=.15)
+            if await request.is_disconnected():
+                cancelled.set()
+        await job
+        return {"ok": True}
+    except Exception as exc:
+        raise HTTPException(503, "Windows voice unavailable.") from exc
+    finally:
+        cancelled.set()
+
+
+@router.post("/api/transcribe")
+async def speech(request: Request):
+    if not local(request.headers):
+        raise HTTPException(403, "Use the local VoicePoint launcher.")
+    if request.headers.get("content-type") != "application/octet-stream":
+        raise HTTPException(415, "Expected 16 kHz PCM.")
+    audio = bytearray()
+    async for chunk in request.stream():
+        if len(audio) + len(chunk) > 16000 * 2 * 16:
+            raise HTTPException(413, "Speech clip too long.")
+        audio.extend(chunk)
+    if len(audio) % 2:
+        raise HTTPException(400, "Incomplete PCM sample.")
+    try:
+        return {"text": await asyncio.to_thread(transcribe, audio)}
+    except Exception as exc:
+        logging.exception("ElevenLabs transcription failed")
+        raise HTTPException(503, "ElevenLabs STT unavailable. Check eleven_labs_api_key in .env.") from exc
 
 
 @router.post("/api/command")
@@ -60,7 +124,7 @@ async def task_socket(ws: WebSocket):
         confirmation.clear()
         waiting = True
         try:
-            await ws.send_json({"confirm": message})
+            await ws.send_json({"confirm": message, "timeout": settings.confirm_timeout})
             await asyncio.wait_for(confirmation.wait(), settings.confirm_timeout)
         except TimeoutError as exc:
             raise ValueError("Confirmation timed out. Task stopped.") from exc
