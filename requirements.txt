@@ -1,0 +1,7 @@
+fastapi==0.168.3
+uvicorn==0.58.0
+websockets==17.4
+mediapipe==1.5.0
+opencv-contrib-python==5.1.0.95
+numpy==2.5.5
+playwright==1.66.1

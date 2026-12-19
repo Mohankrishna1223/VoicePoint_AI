@@ -1,100 +1,45 @@
-/**
- * VoiceCommandAgent wraps the browser Web Speech API and emits
- * structured command events for the UI.
- */
-export class VoiceCommandAgent {
-  constructor({ onStateChange, onTranscript, onCommand, onError } = {}) {
-    this.onStateChange = onStateChange || (() => {});
-    this.onTranscript = onTranscript || (() => {});
-    this.onCommand = onCommand || (() => {});
-    this.onError = onError || (() => {});
-
-    const SpeechRecognition =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    this.supported = Boolean(SpeechRecognition);
-    this.isListening = false;
-    this.recognition = null;
-
-    if (this.supported) {
-      this.recognition = new SpeechRecognition();
-      this.recognition.lang = "en-US";
-      this.recognition.continuous = true;
-      this.recognition.interimResults = true;
-      this._bindEvents();
-    }
+export class VoiceAgent {
+  constructor(state, transcript, command) {
+    this.state = state
+    this.transcript = transcript
+    this.command = command
   }
-
-  _bindEvents() {
-    this.recognition.onresult = (event) => {
-      const latest = event.results[event.results.length - 1];
-      const transcript = latest[0].transcript.trim();
-      this.onTranscript(transcript, latest.isFinal);
-
-      if (latest.isFinal) {
-        this.onCommand(this.parseCommand(transcript), transcript);
-      }
-    };
-
-    this.recognition.onerror = (event) => {
-      this.isListening = false;
-      this.onStateChange("error");
-      this.onError(event.error);
-    };
-
-    this.recognition.onend = () => {
-      if (this.isListening) {
-        this.recognition.start();
-      } else {
-        this.onStateChange("idle");
-      }
-    };
-  }
-
-  parseCommand(raw) {
-    const text = raw.trim().replace(/[.,!?]+$/, "");
-    const lower = text.toLowerCase();
-    const searchMatch = text.match(/^(?:search(?:\s+for)?|find|look\s+up)\s+(.+)$/i);
-
-    if (searchMatch) {
-      return { type: "search", query: searchMatch[1].trim() };
-    }
-    if (/^(?:open(?:\s+this)?|click|select)$/i.test(lower)) {
-      return { type: "open" };
-    }
-    if (lower === "clear" || lower === "reset") {
-      return { type: "clear" };
-    }
-    if (lower === "scroll down" || lower === "down") {
-      return { type: "scroll", direction: "down" };
-    }
-    if (lower === "scroll up" || lower === "up") {
-      return { type: "scroll", direction: "up" };
-    }
-    return { type: "unknown", raw: text };
-  }
-
   start() {
-    if (!this.supported || this.isListening) return false;
-    this.isListening = true;
-    this.recognition.start();
-    this.onStateChange("listening");
-    return true;
-  }
-
-  stop() {
-    if (!this.supported || !this.isListening) return;
-    this.isListening = false;
-    this.recognition.stop();
-    this.onStateChange("idle");
-  }
-
-  toggle() {
-    if (this.isListening) {
-      this.stop();
-    } else {
-      this.start();
+    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!Speech) return this.state(false, 'Use Chrome for speech')
+    const engine = this.engine = new Speech()
+    engine.lang = 'en-US'
+    engine.continuous = true
+    engine.interimResults = true
+    this.state(true, 'Starting…')
+    engine.onstart = () => {
+      if (this.engine === engine) this.state(true, 'Listening…')
     }
-    return this.isListening;
+    engine.onresult = event => {
+      for (let i = event.resultIndex; i < event.results.length && this.engine === engine; i++) {
+        const result = event.results[i]
+        const text = result[0].transcript.trim()
+        if (text) this.transcript(text)
+        if (result.isFinal && text) this.command(text)
+      }
+    }
+    engine.onerror = event => {
+      if (this.engine === engine && event.error !== 'no-speech') this.stop('Speech error • ' + event.error)
+    }
+    const begin = () => {
+      if (this.engine !== engine) return
+      try { engine.start() } catch { this.stop('Could not start speech') }
+    }
+    engine.onend = () => {
+      if (this.engine === engine) this.timer = setTimeout(begin, 500)
+    }
+    begin()
+  }
+  stop(label = 'Microphone off') {
+    clearTimeout(this.timer)
+    const engine = this.engine
+    this.engine = null
+    engine?.abort()
+    this.state(false, label)
   }
 }
