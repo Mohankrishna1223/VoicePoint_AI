@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VoicePoint AI</title>
+  </head>
+  <body>
+    <h1>VoicePoint AI</h1>
+
+    <form id="search-form">
+      <label for="query">Search the demo</label>
+      <input id="query" type="search" required />
+      <button type="submit">Search</button>
+    </form>
+
+    <p id="status" role="status"></p>
+    <ul id="results"></ul>
+
+    <script>
+      const titles = [
+        "Electric Vehicles Explained",
+        "How Electric Vehicles Are Charged",
+        "How Solar Panels Work",
+      ];
+
+      const queryInput = document.querySelector("#query");
+      const results = document.querySelector("#results");
+      const status = document.querySelector("#status");
+
+      function search(query) {
+        const term = query.trim().toLowerCase();
+        const matches = term
+          ? titles.filter((title) => title.toLowerCase().includes(term))
+          : [];
+
+        results.replaceChildren();
+
+        for (const title of matches) {
+          const item = document.createElement("li");
+          item.textContent = title;
+          results.appendChild(item);
+        }
+
+        status.textContent = matches.length
+          ? `${matches.length} matching results`
+          : "No matching results";
+      }
+
+      document
+        .querySelector("#search-form")
+        .addEventListener("submit", (event) => {
+          event.preventDefault();
+          search(queryInput.value);
+        });
+    </script>
+  </body>
+</html>
