@@ -60,7 +60,7 @@ Say **Hey Jarvis**, **Hey Jarvix**, **Hey Meo**, **Hello Meo** or **OK Meo**. In
 - “OK Meo, switch to GitHub then show controls.” Say “Hey Meo, choose two” to select the second item. Use “list tabs” to see tab titles. Tab numbers include Meo.
 - “Hey Meo, summarize this article.” The reader uses up to 20 visible text snippets from the active page. Results appear in the Meo tab. Spoken feedback uses available local English synthesis voices.
 - “Hey Meo, new tab”, “close tab two”, “reopen tab”, “go back”, “scroll down”, “zoom in”, “press Enter”, “type hello world”, “click Search”, “move left 50 pixels”.
-- “Hey Meo, enable gestures.” Point with the index finger, pinch or bend it to click. Raise two fingers and bend the middle one for right click. Move both vertically to scroll. Say “Hey Meo, disable gestures” to release the camera.
+- Voice starts first. The camera stays off until you request gestures. Say “Hey Jarvis, start the gesture agent.” Point with the index finger, pinch or bend it to click. Raise two fingers and bend the middle one for right click. Move both vertically to scroll. Say “Hey Jarvis, stop the gesture agent” to release the camera.
 
 Allow camera access in the launcher when prompted. **Ready** means the tracker is waiting for a hand. Hold the entire hand in frame with your index finger extended. **Tracking** means the pointer is active. Practice with the teal dot on the launcher, then switch to a regular Chrome tab to control the Windows pointer. Fold the ring and little fingers for clicks and scrolling.
 

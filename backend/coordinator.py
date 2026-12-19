@@ -1,17 +1,39 @@
 """Plan tasks, validate actions, request confirmation and route to specialists."""
 from .workflow import dispatch
+from collections import deque
 import re
+import time
 
 from .agents import REGISTRY
 from .config import settings
 from .schemas import Step
+from .services.autocorrect import autocorrect_command, autocorrect_text
 from .services.ollama import Brain
 from .skills.sites import SEARCH_URLS, destination
+
+CONTEXT_TTL = 180  # seconds (3 minutes)
+CONTEXT_LIMIT = 6
+_history: deque[tuple[float, str, list[str]]] = deque(maxlen=CONTEXT_LIMIT)
+
+
+def _recent_context() -> str:
+    cutoff = time.monotonic() - CONTEXT_TTL
+    while _history and _history[0][0] < cutoff:
+        _history.popleft()
+    if not _history:
+        return ""
+    lines = [f"- User: {text!r} => {', '.join(actions)}" for _, text, actions in _history]
+    return "Recent conversation context:\n" + "\n".join(lines) + "\n\n"
+
+
+def _record_context(text: str, steps: list[Step]) -> None:
+    actions = [f"{s.action} {s.value}".strip() for s in steps]
+    _history.append((time.monotonic(), text, actions))
 
 
 class Coordinator:
     planned = ("open", "search", "switch", "list tabs", "new tab", "next tab", "previous tab",
-               "close", "close tab", "reopen tab", "back", "forward", "reload", "scroll down",
+               "close", "close tab", "close all tabs", "reopen tab", "back", "forward", "reload", "scroll down",
                "scroll up", "scroll to top", "scroll to bottom", "show controls", "answer",
                "find text", "locate", "type", "enter", "unsupported")
     needs_value = {"open", "switch", "close", "type", "search", "locate", "find text", "label", "choose"}
@@ -22,8 +44,8 @@ class Coordinator:
         self.brain = brain or Brain()
         self.provider = None
 
-    async def plan(self):
-        text = self.request.text.strip()
+    async def plan(self, text=None):
+        text = (self.request.text if text is None else text).strip()
         # Current-page questions need evidence, not a model-invented destination.
         tab = re.search(r"\b(?:my|the|to)\s+([\w.-]+(?: [\w.-]+)?) tab\b", text, re.I)
         reading = re.search(r"\b(summari[sz]e|summary|explain|tell me what|what does|what is on)\b", text, re.I)
@@ -46,11 +68,12 @@ class Coordinator:
             "a question or summary request about the visible page. locate clicks a visible control "
             "by description. type takes exact text. Never add submit or enter unless requested. "
             "Never invent a URL or destination. Use answer for questions about this page without opening any site. "
-            "If unclear, unrelated to Chrome or unsupported, use unsupported. Examples: "
+            "If unclear, unrelated to Chrome or unsupported, use unsupported. "
+            "Use recent conversation context to resolve references like 'it', 'that', 'there', or 'that tab'. Examples: "
             "Bring up my GitHub tab and tell me what it says => switch GitHub, answer summarize. "
             "Look up recipes for rice => search recipes for rice. "
             "What does this article say? => answer summarize this article.",
-            self.request.text, schema)
+            _recent_context() + "Current request: " + text, schema)
         if not isinstance(data, dict) or not isinstance(data.get("steps"), list) or not 1 <= len(data["steps"]) <= 5:
             raise ValueError("No clear Chrome actions. Please rephrase.")
         steps = [Step.model_validate(s) for s in data["steps"]]
@@ -63,12 +86,16 @@ class Coordinator:
 
     async def run(self):
         inferred = not self.request.steps
-        steps = self.request.steps or await self.plan()
+        corrected_text, corrected_steps = autocorrect_command(self.request.text)
+        if corrected_text and corrected_text.lower() != self.request.text.strip().lower():
+            await self.report("Autocorrect", f"“{self.request.text}” → “{corrected_text}”")
+        steps = self.request.steps or corrected_steps or await self.plan(corrected_text)
+        source_text = corrected_text or self.request.text
         # An "open YouTube, then search" plan should stay on YouTube.
         if len(steps) >= 2 and steps[0].action == "open" and steps[1].action == "search":
             host = destination(steps[0].value).removeprefix("https://").removeprefix("www.").rstrip("/")
             provider = next((p for p in SEARCH_URLS if destination(p) == "https://"+host+"/"), None)
-            if provider and provider in self.request.text.lower().replace(" ", ""):
+            if provider and provider in source_text.lower().replace(" ", ""):
                 self.provider = provider
                 steps = steps[1:]
         routes = []
@@ -77,7 +104,10 @@ class Coordinator:
             if not agent or (step.action in self.needs_value and not step.value.strip()):
                 raise ValueError("Missing or unsupported browser action. Please rephrase.")
             if step.action == "open":
+                step.value = autocorrect_text(step.value)
                 destination(step.value)
+            if step.action in {"switch", "close"}:
+                step.value = autocorrect_text(step.value)
             if step.action in {"scroll up", "scroll down"}:
                 step.value = ""
             routes.append((agent, step))
@@ -85,9 +115,10 @@ class Coordinator:
             # Do not let an interpretation silently close, type, submit or visit an invented site.
             def literal(value):
                 return re.sub(r"[^a-z0-9]", "", value.lower())
-            if any(s.action in {"close", "close tab", "type", "enter"} or
-                   (s.action in {"open", "search"} and literal(s.value) not in literal(self.request.text))
+            if any(s.action in {"close", "close tab", "close all tabs", "type", "enter"} or
+                   (s.action in {"open", "search"} and literal(s.value) not in literal(source_text))
                    for s in steps):
                 await self.confirm("Then ".join(f"{s.action} {s.value}. " for s in steps))
         async for result in dispatch(self, routes):
             yield result
+        _record_context(source_text, [step for _, step in routes])

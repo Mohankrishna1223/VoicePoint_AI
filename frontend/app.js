@@ -18,13 +18,38 @@ const hand=new GestureAgent((...args)=>active?Promise.resolve():send(...args),st
 
 function speak(text){
   const synth=window.speechSynthesis
-  const local=synth?.getVoices().find(v=>v.localService && /^en/i.test(v.lang))
-  if(!local)return
+  const voices=synth?.getVoices()||[]
+  const voice=voices.find(v=>v.localService && /^en/i.test(v.lang)) || voices.find(v=>/^en/i.test(v.lang))
+  if(!synth)return
   // Do not let synthesized page content retrigger wake recognition.
   const speech=new SpeechSynthesisUtterance(text.replace(/\b(hey|hello|hi|okay|ok)\b/gi,'').slice(0,680))
-  speech.voice=local
+  if(voice)speech.voice=voice
+  speech.rate=1.03
+  speech.pitch=1.05
   synth.cancel()
   synth.speak(speech)
+}
+const humanReplies={
+  'open':'Got it, opening that for you.',
+  'search':'Looking that up now.',
+  'new tab':'Opening a fresh tab.',
+  'close tab':'Done, closed that tab.',
+  'switch':'Switching over now.',
+  'back':'Going back.',
+  'forward':'Moving forward.',
+  'reload':'Refreshing the page.',
+  'scroll down':'Scrolling down.',
+  'scroll up':'Scrolling up.',
+  'scroll to top':'Taking you to the top.',
+  'scroll to bottom':'Taking you to the bottom.',
+  'click':'Clicking that.',
+  'label':'Clicking that button for you.',
+  'choose':'Selecting that.',
+  'reopen tab':'Bringing that tab back.',
+  'bookmark':'Bookmarked this page.',
+  'history':'Opening your history.',
+  'downloads':'Opening downloads.',
+  'new window':'Opening a new window.',
 }
 window.speechSynthesis?.getVoices()
 function display({items,action,agent,parallel,warning}){
@@ -46,9 +71,11 @@ function display({items,action,agent,parallel,warning}){
     speak(text)
   }
 }
+let idleReset=null
 function finish(socket,message){
   if(active!==socket)return
   clearTimeout(socket?.deadline)
+  clearTimeout(idleReset)
   active=null
   confirming=false
   delete document.body.dataset.busy
@@ -56,7 +83,13 @@ function finish(socket,message){
   if(message)status(message)
   const next=pending
   pending=null
-  if(!message && next && Date.now()<next.expires)run(next.text)
+  if(!message && next && Date.now()<next.expires)return run(next.text)
+  if(!message && $('status').textContent.startsWith('Sent to Chrome · ')){
+    const shown=$('status').textContent
+    idleReset=setTimeout(()=>{
+      if(!active && $('status').textContent===shown)status(standby)
+    },3500)
+  }
 }
 function cancel(){
   pending=null
@@ -80,13 +113,15 @@ function run(text){
   if(/^(pause controls|pause all|stop listening)$/.test(key))return pause()
   if(cameraOn.test(key))return hand.start()
   if(cameraOff.test(key))return hand.stop()
-  if(key==='confirm'){
+  if(/^(?:confirm|confirmed|yes|yeah|yep|proceed|go ahead|do it|ok|okay)$/.test(key)){
     if(!confirming || active?.readyState!==WebSocket.OPEN)return status('Nothing is waiting for confirmation.')
     confirming=false
+    window.speechSynthesis?.cancel()
     active.send('confirm')
     status('Confirmed. Continuing…')
     return
   }
+  if(confirming && /^(?:no|nope)$/.test(key))return cancel()
   if(active){
     if(confirming)return status('Say “Hey Meo, confirm” or “Hey Meo, cancel”.')
     if(!pending && active.quick){
@@ -130,8 +165,9 @@ function run(text){
     if(msg.confirm){
       pending=null
       confirming=true
-      status(msg.confirm+' Say “Hey Meo, confirm” or “Hey Meo, cancel”.')
-      speak(msg.confirm+' Say the wake phrase followed by confirm or cancel.')
+      voice.arm(Date.now(),true,30000)
+      status('Just checking — '+msg.confirm+' Say “yes”, “confirm”, or “no”.')
+      speak('Just checking. '+msg.confirm+' Should I go ahead?')
       return
     }
     if(msg.progress)return status(msg.progress)
@@ -144,6 +180,7 @@ function run(text){
       }
       ws.parallel=0
       status(msg.items.length?msg.agent+' · '+msg.action:'Sent to Chrome · '+msg.action)
+      if(!msg.items.length && !msg.warning && humanReplies[msg.action])speak(humanReplies[msg.action])
     }
   }
   ws.onclose=()=>finish(ws,ws.completed?'':'Connection interrupted. Check the local server before repeating.')

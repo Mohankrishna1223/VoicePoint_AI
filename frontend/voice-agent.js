@@ -7,9 +7,11 @@ const aliases = {
   'open new tab':'new tab', 'open tab':'new tab', 'close this tab':'close tab',
   'open a tab':'new tab','create a tab':'new tab','open another tab':'new tab',
   'open the new tab':'new tab','close active tab':'close tab','close the active tab':'close tab',
+  'close all the tabs':'close all tabs','close other tabs':'close all tabs','close all other tabs':'close all tabs',
   'close current tab':'close tab', 'close the current tab':'close tab', 'close the tab':'close tab',
   'restore tab':'reopen tab', 'reopen closed tab':'reopen tab', 'go back':'back',
-  'go forward':'forward', refresh:'reload', 'focus address bar':'address bar',
+  'go backward':'back','move back':'back','move backward':'back','previous page':'back',
+  'go forward':'forward','move forward':'forward','next page':'forward', refresh:'reload', 'focus address bar':'address bar',
   'open chrome':'chrome', 'open google chrome':'chrome', 'open this':'click',
   'left click':'click', 'move to center':'center mouse', 'space bar':'space', escape:'esc',
   'control a':'select all', 'control c':'copy', 'control v':'paste','control x':'cut',
@@ -17,11 +19,11 @@ const aliases = {
   'control l':'address bar','control r':'reload','control shift t':'reopen tab',
   'control tab':'next tab','control shift tab':'previous tab','first tab':'switch','last tab':'switch'
 }
-const direct = new Set(('show controls|read page|list tabs|new window|downloads|history|bookmark|next match|previous match|new tab|close tab|next tab|previous tab|reopen tab|back|forward|reload|zoom in|zoom out|reset zoom|address bar|full screen|select word|select line|delete word|scroll to top|scroll to bottom|page up|page down|shift tab|copy|paste|cut|select all|undo|redo|find|enter|esc|tab|backspace|space|delete|home|end|left|right|up|down|click|right click|double click|center mouse|scroll up|scroll down|chrome|stop listening|pause controls|cancel').split('|'))
+const direct = new Set(('show controls|read page|list tabs|new window|downloads|history|bookmark|next match|previous match|new tab|close tab|close all tabs|next tab|previous tab|reopen tab|back|forward|reload|zoom in|zoom out|reset zoom|address bar|full screen|select word|select line|delete word|scroll to top|scroll to bottom|page up|page down|shift tab|copy|paste|cut|select all|undo|redo|find|enter|esc|tab|backspace|space|delete|home|end|left|right|up|down|click|right click|double click|center mouse|scroll up|scroll down|chrome|stop listening|pause controls|cancel').split('|'))
 
 // Web Speech can split the name into syllables or add punctuation.
-export const wake = /^(?:hey|hello|hi|okay|o[. ]*k\.?)[,.\s!-]+(?:jarvi[sx]|meow|mayo|m[ie]a|m(?:ee?|i|ay)[ .-]*oh?|m[ .-]+e[ .-]+o)\b[.,!?:\s-]*/i
-export const standby = 'Say “Hey Meo”, “Hello Meo” or “OK Meo”'
+export const wake = /^(?:(?:um|uh|ah|and|so|well|now)[,.\s-]+)*(?:hey|hello|hi|okay|o[. ]*k\.?)[,.\s!-]+(?:jarvi[sx]|meow|mayo|milo|neo|leo|m[ie]o|m[ie]a|m(?:ee?|i|ay)[ .-]*oh?|m[ .-]+e[ .-]+o)\b[.,!?:\s-]*/i
+export const standby = 'Say “Hey Jarvis, workspace overview” or “Hey Jarvis, open YouTube”'
 export function parseCommand(text) {
   const raw = text.trim().replace(/^please[,\s]+/i,'').replace(/[.,?!]+$/,'').trim().replace(/\s+/g,' ')
   const key = raw.toLowerCase().replace(/^press /,'').replace(/^ctrl /,'control ')
@@ -54,14 +56,14 @@ export class VoiceAgent {
   constructor(run, report, transcript=()=>{}) {
     this.run=run; this.report=report; this.transcript=transcript; this.until=0
   }
-  arm(now=Date.now(),follow=false) {
+  arm(now=Date.now(),follow=false,duration=null) {
     clearTimeout(this.sleep)
     this.follow=follow
-    const duration=follow?12000:8000
-    this.until=now+duration
+    const ms=duration??(follow?12000:8000)
+    this.until=now+ms
     if(typeof document!=='undefined')document.body.dataset.awake='yes'
     if(!follow)this.report('Listening…')
-    this.sleep=setTimeout(()=>this.disarm(),duration)
+    this.sleep=setTimeout(()=>this.disarm(),ms)
   }
   disarm(){
     clearTimeout(this.sleep)
@@ -160,7 +162,7 @@ export class VoiceAgent {
         if(wake.test(phrase) || Date.now()<this.until)this.transcript(phrase)
         if(result.isFinal){
           this.hear(phrase)
-          if(current())watch(15000)
+          if(current())watch(60000)
         }
       }
     }
@@ -189,17 +191,18 @@ export class VoiceAgent {
 
 
 
-export const cameraOn=/^(?:please )?(?:enable|activate|start|turn on|switch on|use|open) (?:the )?(?:hand |finger )?(?:gestures?|tracking|gesture (?:control|tracking|recognition|detection)|camera|webcam)$/i
-export const cameraOff=/^(?:please )?(?:disable|deactivate|stop|turn off|switch off|close) (?:the )?(?:hand |finger )?(?:gestures?|tracking|gesture (?:control|tracking|recognition|detection)|camera|webcam)$/i
+export const cameraOn=/^(?:please )?(?:enable|activate|start|turn on|switch on|use|open) (?:the )?(?:hand |finger )?(?:gestures?|tracking|gesture (?:agent|control|tracking|recognition|detection)|camera|webcam)$/i
+export const cameraOff=/^(?:please )?(?:disable|deactivate|stop|turn off|switch off|close) (?:the )?(?:hand |finger )?(?:gestures?|tracking|gesture (?:agent|control|tracking|recognition|detection)|camera|webcam)$/i
 function isFollowUp(text){
   const key=text.toLowerCase().replace(/[.,!?]+$/,'').trim()
   if(cameraOn.test(key)||cameraOff.test(key)||key==='go to sleep')return true
+  if(/^(?:confirm|confirmed|yes|yeah|yep|proceed|go ahead|do it|ok|okay|cancel|no|nope|stop)$/.test(key))return true
   try {
     const steps=shortcuts(text)
-    return steps.length===1 && ['new tab','close tab','close','switch','open','list tabs',
-      'next tab','previous tab','reopen tab','scroll up','scroll down','scroll to top',
-      'scroll to bottom','zoom in','zoom out','reset zoom','show controls','cancel',
-      'stop listening','pause controls'].includes(steps[0].action)
+    return steps.length===1 && ['new tab','close tab','close all tabs','close','switch','open','list tabs',
+      'next tab','previous tab','reopen tab','back','forward','reload','label','click','read page',
+      'scroll up','scroll down','scroll to top','scroll to bottom','zoom in','zoom out','reset zoom',
+      'show controls','cancel','stop listening','pause controls'].includes(steps[0].action)
   }catch{return false}
 }
 
@@ -224,7 +227,7 @@ export function shortcuts(text, choices=[]) {
     let step
     try {step=parseCommand(part)} catch {return []}
     if(step.action==='open' && step.value.split(/\s+/).length>2 && !/\bdot\b/i.test(step.value))return []
-    if(step.action==='label' && /\b(button|that|which|looks like)\b/i.test(step.value))return []
+    if(step.action==='label' && (/\b(button|link|video|result|item|that|which|looks like|first|second|third|fourth|fifth|last|top)\b/i.test(step.value) || /^the\s+/i.test(step.value)))return []
     if(step.action==='choose'){
       const index=Number(step.value)||'zero one two three four five six seven eight nine ten'.split(' ').indexOf(step.value)
       step.value=choices[index-1]?.token

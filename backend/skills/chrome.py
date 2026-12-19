@@ -53,6 +53,28 @@ def perform(command, value="", *, only_window=None):
 
         if command == "new tab" and foreground != win.NativeWindowHandle and only_window is None:
             return launch("about:blank")
+        if command == "list tabs":
+            return [t.Name for t in tab_items(win)]
+        if command == "close all tabs":
+            closed = 0
+            for _ in range(50):
+                targets = [t for t in tab_items(win) if "Meo • VoicePoint" not in t.Name]
+                if not targets:
+                    break
+                tab = targets[-1]
+                buttons = [c for c in tab.GetChildren() if c.ControlTypeName == "ButtonControl"
+                           and (c.Name.casefold() in ("close", "close tab") or c.Name.casefold().startswith("close "))]
+                if len(buttons) == 1:
+                    buttons[0].GetInvokePattern().Invoke()
+                else:
+                    tab.GetSelectionItemPattern().Select()
+                    time.sleep(.05)
+                    win.SetActive()
+                    guard()
+                    auto.SendKeys(KEYS["close tab"], waitTime=0.05)
+                closed += 1
+                time.sleep(.08)
+            return [f"Closed {closed} tab{'s' if closed != 1 else ''} (kept Meo • VoicePoint open)."]
         target_name = None
         if command in {"switch", "close"}:
             numbered = value.isdecimal() or value in NUMBERS + ["first", "last"]
@@ -61,12 +83,20 @@ def perform(command, value="", *, only_window=None):
             if command == "close" and "Meo • VoicePoint" in tab.Name:
                 raise ValueError("Keep the launcher open. Say the name of another tab.")
             win.SetActive()
+            for _ in range(10):
+                if auto.GetForegroundWindow() == win.NativeWindowHandle:
+                    break
+                time.sleep(.05)
             guard()
             target_name = tab.Name
             tab.GetSelectionItemPattern().Select()
             # Chrome updates its document accessibility tree after the tab strip.
-            time.sleep(.25)
-            selected_tabs = [t.Name for t in tab_items(win) if t.GetSelectionItemPattern().IsSelected]
+            selected_tabs = []
+            for _ in range(12):
+                time.sleep(.05)
+                selected_tabs = [t.Name for t in tab_items(win) if t.GetSelectionItemPattern().IsSelected]
+                if selected_tabs == [target_name]:
+                    break
             if selected_tabs != [target_name]:
                 raise ValueError("Could not select the tab.")
             if command == "switch":
@@ -89,12 +119,18 @@ def perform(command, value="", *, only_window=None):
             if "Meo • VoicePoint" in active.Name:
                 raise ValueError("Keep the launcher open. Choose another tab.")
             buttons = [c for c in active.GetChildren() if c.ControlTypeName == "ButtonControl"
-                       and c.Name.casefold() in ("close", "close tab")]
+                       and (c.Name.casefold() in ("close", "close tab") or c.Name.casefold().startswith("close "))]
             if len(buttons) == 1:
                 if not active.GetSelectionItemPattern().IsSelected:
                     raise ValueError("The active tab changed. Try again.")
                 buttons[0].GetInvokePattern().Invoke()
                 return
+        if command in {"scroll up", "scroll down", "back", "forward", "reload"} and auto.GetForegroundWindow() != win.NativeWindowHandle:
+            win.SetActive()
+            for _ in range(10):
+                if auto.GetForegroundWindow() == win.NativeWindowHandle:
+                    break
+                time.sleep(.05)
         guard()
         if command == "close tab" and "Meo • VoicePoint" in win.Name:
             raise ValueError("Keep the voice launcher open. Choose another tab.")
@@ -118,8 +154,6 @@ def perform(command, value="", *, only_window=None):
 
         x, y = auto.GetCursorPos()
         bounds = win.BoundingRectangle
-        if command == "list tabs":
-            return [t.Name for t in tab_items(win)]
         if command in {"label", "show controls", "choose", "read page"}:
             title = win.Name.casefold()
             doc = win.DocumentControl(Compare=lambda node, depth: not node.IsOffscreen and
@@ -155,7 +189,7 @@ def perform(command, value="", *, only_window=None):
                     results.append(node)
                     break
                 items.append({"name": node.Name[:120], "role": kind.removesuffix("Control"), "token": token})
-                if len(items) >= 30:
+                if len(items) >= 60:
                     break
             if command in {"read page", "show controls"}:
                 if not items:
@@ -167,7 +201,11 @@ def perform(command, value="", *, only_window=None):
                 raise ValueError("Choose a unique visible button, link or field.")
             x, y, ok = results[0].GetClickablePoint()
             if not ok:
-                raise ValueError("That target is not clickable.")
+                try:
+                    results[0].GetInvokePattern().Invoke()
+                    return
+                except Exception as exc:
+                    raise ValueError("That target is not clickable.") from exc
             command = "click"
         if command in {"click", "right click", "double click"}:
             for _ in range(2 if command == "double click" else 1):
@@ -180,16 +218,22 @@ def perform(command, value="", *, only_window=None):
                 raise ValueError("Invalid coordinates.")
             x = round(bounds.left + 10 + (bounds.width() - 20) * a)
             y = round(bounds.top + 10 + (bounds.height() - 20) * b)
-            inside(x, y)
+            try:
+                inside(x, y)
+            except ValueError:
+                return
             return auto.SetCursorPos(x, y)
         if command == "center mouse" or command in {"scroll up", "scroll down"}:
-            if command == "center mouse" or not bounds.contains(x, y):
+            in_content = bounds.left + 20 <= x <= bounds.right - 20 and bounds.top + 140 <= y <= bounds.bottom - 20
+            if command == "center mouse" or not in_content:
                 x, y = bounds.xcenter(), bounds.ycenter()
                 inside(x, y)
                 auto.SetCursorPos(x, y)
+                time.sleep(.05)
             inside(x, y)
             if command != "center mouse":
-                (auto.WheelUp if command == "scroll up" else auto.WheelDown)(int(value or 4), .01, 0)
+                notches = int(value) if value else 8
+                (auto.WheelUp if command == "scroll up" else auto.WheelDown)(notches, .03, .05)
             return
         move = re.fullmatch(r"(move|drag) (up|down|left|right)", command)
         if move:

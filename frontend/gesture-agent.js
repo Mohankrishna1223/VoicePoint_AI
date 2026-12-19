@@ -86,6 +86,14 @@ export class GestureAgent {
     }
   }
   state(text){
+    const guide=document.querySelector('#guide')
+    this.voiceGuide ??= guide.textContent
+    if(guide.dataset.gestures!==String(!!this.running)){
+      guide.dataset.gestures=String(!!this.running)
+      guide.textContent=this.running
+        ? 'Point to move · Pinch to click · Two fingers to scroll · Say “Hey Jarvis, stop the gesture agent”'
+        : this.voiceGuide
+    }
     document.querySelector('#gestures').textContent=this.running?'Disable gestures':'Enable gestures'
     const label=document.querySelector('#cameraState')
     if(label.textContent===text)return

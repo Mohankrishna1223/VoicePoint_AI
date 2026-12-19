@@ -1,7 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {VoiceAgent} from '../frontend/voice-agent.js'
+import {VoiceAgent, cameraOn, cameraOff} from '../frontend/voice-agent.js'
 import {Fingers} from '../frontend/gesture-agent.js'
+
+test('gesture agent requires an explicit command and leaves voice available',()=>{
+  const events=[]
+  const voice=new VoiceAgent(text=>{
+    const key=text.replace(/[.,!?]+$/,'')
+    events.push(cameraOn.test(key)?'on':cameraOff.test(key)?'off':key)
+  },()=>{})
+  try {
+    voice.hear('start the gesture agent',100)
+    voice.hear('Hey Jarvis, open YouTube',200)
+    voice.hear('start the gesture agent.',300)
+    voice.hear('stop gesture agent',400)
+    voice.hear('new tab',500)
+    voice.hear('Hey Jarvis, activate the gesture agent',15000)
+    voice.hear('Hey Jarvis, deactivate the gesture agent',30000)
+    assert.deepEqual(events,['open YouTube','on','off','new tab','on','off'])
+    assert.equal(cameraOn.test('search for gesture agent'),false)
+  } finally {voice.disarm()}
+})
 
 test('shortcuts renew follow-up, ambient speech and expired commands are ignored',()=>{
   const commands=[]
