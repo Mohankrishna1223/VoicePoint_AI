@@ -52,23 +52,23 @@ export class VoiceCommandAgent {
   }
 
   parseCommand(raw) {
-    const text = raw.trim();
+    const text = raw.trim().replace(/[.,!?]+$/, "");
     const lower = text.toLowerCase();
-    const searchMatch = text.match(/^search for\s+(.+)$/i);
+    const searchMatch = text.match(/^(?:search(?:\s+for)?|find|look\s+up)\s+(.+)$/i);
 
     if (searchMatch) {
       return { type: "search", query: searchMatch[1].trim() };
     }
-    if (lower === "open this") {
+    if (/^(?:open(?:\s+this)?|click|select)$/i.test(lower)) {
       return { type: "open" };
     }
     if (lower === "clear" || lower === "reset") {
       return { type: "clear" };
     }
-    if (lower === "scroll down") {
+    if (lower === "scroll down" || lower === "down") {
       return { type: "scroll", direction: "down" };
     }
-    if (lower === "scroll up") {
+    if (lower === "scroll up" || lower === "up") {
       return { type: "scroll", direction: "up" };
     }
     return { type: "unknown", raw: text };

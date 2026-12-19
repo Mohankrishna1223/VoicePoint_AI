@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
 from pathlib import Path
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -6,6 +6,7 @@ import re
 
 from fastapi import HTTPException
 from pydantic import BaseModel
+from gesture_tracker import OpenCVGestureTracker
 
 app = FastAPI()
 app.mount("/frontend", StaticFiles(directory=Path(__file__).parent / "frontend"), name="frontend")
@@ -21,6 +22,15 @@ def home():
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
     return Response(status_code=204)
+
+@app.websocket("/ws/gestures")
+async def gestures_ws(websocket: WebSocket):
+    await websocket.accept()
+    tracker = OpenCVGestureTracker()
+    try:
+        await tracker.stream(websocket)
+    except WebSocketDisconnect:
+        pass
 class CommandRequest(BaseModel):
     command: str
     result_id: str | None = None

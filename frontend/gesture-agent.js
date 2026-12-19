@@ -1,15 +1,16 @@
 const HAND_CONNECTIONS = [
-  [0, 1], [1, 2], [2, 3], [3, 4],       // Thumb
-  [0, 5], [5, 6], [6, 7], [7, 8],       // Index
-  [0, 9], [9, 10], [10, 11], [11, 12],  // Middle
-  [0, 13], [13, 14], [14, 15], [15, 16],// Ring
-  [0, 17], [17, 18], [18, 19], [19, 20],// Pinky
-  [5, 9], [9, 13], [13, 17],            // Palm
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [0, 9], [9, 10], [10, 11], [11, 12],
+  [0, 13], [13, 14], [14, 15], [15, 16],
+  [0, 17], [17, 18], [18, 19], [19, 20],
+  [5, 9], [9, 13], [13, 17],
 ];
 
 /**
- * GestureAnimationAgent tracks hand landmarks via MediaPipe Hands,
- * renders animated skeleton & fingertip trails, and dispatches pointer/pinch actions.
+ * GestureAnimationAgent connects to the Python OpenCV + MediaPipe WebSocket
+ * (/ws/gestures), renders animated hand skeleton & trails, and dispatches
+ * smooth cursor movement + left/right clicks.
  */
 export class GestureAnimationAgent {
   constructor({ videoEl, canvasEl, cursorEl, onStateChange, onHoverButton, onPinchClick, onError }) {
@@ -23,18 +24,13 @@ export class GestureAnimationAgent {
     this.onPinchClick = onPinchClick || (() => {});
     this.onError = onError || (() => {});
 
-    this.mediaStream = null;
-    this.hands = null;
-    this.rafId = null;
+    this.ws = null;
     this.lastHoveredBtn = null;
-    this.prevIndexY = null;
-    this.prevMiddleY = null;
-    this.lastTapTime = 0;
     this.trail = [];
   }
 
   get isRunning() {
-    return Boolean(this.mediaStream);
+    return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
   }
 
   _clearHover() {
@@ -44,7 +40,7 @@ export class GestureAnimationAgent {
     }
   }
 
-  _spawnPinchRipple(x, y) {
+  _spawnRipple(x, y) {
     const ripple = document.createElement("div");
     ripple.className = "pinch-ripple";
     ripple.style.left = `${x}px`;
@@ -54,25 +50,23 @@ export class GestureAnimationAgent {
   }
 
   _drawHandAnimation(landmarks) {
-    const w = (this.canvasEl.width = this.videoEl.videoWidth || 320);
-    const h = (this.canvasEl.height = this.videoEl.videoHeight || 240);
+    const w = (this.canvasEl.width = 320);
+    const h = (this.canvasEl.height = 240);
     this.ctx.clearRect(0, 0, w, h);
 
-    // Draw glowing skeleton connections
     this.ctx.strokeStyle = "rgba(56, 189, 248, 0.75)";
     this.ctx.lineWidth = 2;
     for (const [a, b] of HAND_CONNECTIONS) {
-      const p1 = landmarks[a];
-      const p2 = landmarks[b];
+      const [x1, y1] = landmarks[a];
+      const [x2, y2] = landmarks[b];
       this.ctx.beginPath();
-      this.ctx.moveTo(p1.x * w, p1.y * h);
-      this.ctx.lineTo(p2.x * w, p2.y * h);
+      this.ctx.moveTo(x1 * w, y1 * h);
+      this.ctx.lineTo(x2 * w, y2 * h);
       this.ctx.stroke();
     }
 
-    // Draw fading fingertip trail
-    const tip = landmarks[8];
-    this.trail.push({ x: tip.x * w, y: tip.y * h });
+    const [tx, ty] = landmarks[8];
+    this.trail.push({ x: tx * w, y: ty * h });
     if (this.trail.length > 14) this.trail.shift();
 
     for (let i = 1; i < this.trail.length; i++) {
@@ -85,34 +79,36 @@ export class GestureAnimationAgent {
       this.ctx.stroke();
     }
 
-    // Draw joint nodes, highlighting index (8) and middle (12) fingertips
-    landmarks.forEach((lm, idx) => {
+    landmarks.forEach(([x, y], idx) => {
       const isTip = idx === 8 || idx === 12;
       this.ctx.fillStyle = isTip ? "#f43f5e" : "#38bdf8";
       this.ctx.beginPath();
-      this.ctx.arc(lm.x * w, lm.y * h, isTip ? 5 : 2.5, 0, Math.PI * 2);
+      this.ctx.arc(x * w, y * h, isTip ? 5 : 2.5, 0, Math.PI * 2);
       this.ctx.fill();
     });
   }
 
-  _handleResults(res) {
-    const landmarks = res.multiHandLandmarks && res.multiHandLandmarks[0];
-    if (!landmarks) {
+  _handleMessage(data) {
+    if (data.error) {
+      this.onError(data.error);
+      this.stop();
+      return;
+    }
+
+    if (!data.detected) {
       this.ctx.clearRect(0, 0, this.canvasEl.width, this.canvasEl.height);
       this.cursorEl.hidden = true;
       this._clearHover();
       this.trail = [];
-      this.prevIndexY = null;
-      this.prevMiddleY = null;
       return;
     }
 
-    this._drawHandAnimation(landmarks);
+    if (data.landmarks) {
+      this._drawHandAnimation(data.landmarks);
+    }
 
-    const indexTip = landmarks[8];
-    const middleTip = landmarks[12];
-    const screenX = (1 - indexTip.x) * window.innerWidth;
-    const screenY = indexTip.y * window.innerHeight;
+    const screenX = data.x * window.innerWidth;
+    const screenY = data.y * window.innerHeight;
 
     this.cursorEl.hidden = false;
     this.cursorEl.style.left = `${screenX}px`;
@@ -130,99 +126,61 @@ export class GestureAnimationAgent {
       }
     }
 
-    const dyIndex = this.prevIndexY !== null ? indexTip.y - this.prevIndexY : 0;
-    const dyMiddle = this.prevMiddleY !== null ? middleTip.y - this.prevMiddleY : 0;
-    this.prevIndexY = indexTip.y;
-    this.prevMiddleY = middleTip.y;
+    this.cursorEl.classList.toggle("pinching", data.left_click || data.right_click);
 
-    const tapThreshold = 0.035;
-    const indexTapped = dyIndex > tapThreshold;
-    const middleTapped = dyMiddle > tapThreshold;
-    const now = Date.now();
-
-    this.cursorEl.classList.toggle("pinching", indexTapped || middleTapped);
-
-    if (now - this.lastTapTime > 450) {
-      if (indexTapped && middleTapped) {
-        this.lastTapTime = now;
-        this._spawnPinchRipple(screenX, screenY);
-        if (target) {
-          target.dispatchEvent(
-            new MouseEvent("contextmenu", {
-              bubbles: true,
-              cancelable: true,
-              clientX: screenX,
-              clientY: screenY,
-            }),
-          );
-        }
-      } else if (indexTapped) {
-        this.lastTapTime = now;
-        this._spawnPinchRipple(screenX, screenY);
-        if (targetBtn) {
-          this.onPinchClick(targetBtn);
-        } else if (target) {
-          target.click();
-        }
+    if (data.right_click) {
+      this._spawnRipple(screenX, screenY);
+      if (target) {
+        target.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: screenX,
+            clientY: screenY,
+          }),
+        );
+      }
+    } else if (data.left_click) {
+      this._spawnRipple(screenX, screenY);
+      if (targetBtn) {
+        this.onPinchClick(targetBtn);
+      } else if (target) {
+        target.click();
       }
     }
   }
 
-  async _loop() {
-    if (!this.mediaStream) return;
-    if (this.videoEl.readyState >= 2 && this.hands) {
-      await this.hands.send({ image: this.videoEl });
-    }
-    this.rafId = requestAnimationFrame(() => this._loop());
-  }
+  start() {
+    if (this.ws) return;
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    this.ws = new WebSocket(`${proto}//${location.host}/ws/gestures`);
 
-  async start() {
-    if (this.mediaStream) return;
-    if (!window.Hands) {
-      this.onError("MediaPipe Hands failed to load. Check your internet connection.");
-      return;
-    }
-
-    try {
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: 320, height: 240 },
-      });
-      this.videoEl.srcObject = this.mediaStream;
+    this.ws.onopen = () => {
       this.onStateChange("running");
+    };
 
-      if (!this.hands) {
-        this.hands = new window.Hands({
-          locateFile: (file) =>
-            `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
-        });
-        this.hands.setOptions({
-          maxNumHands: 1,
-          modelComplexity: 1,
-          minDetectionConfidence: 0.6,
-          minTrackingConfidence: 0.6,
-        });
-        this.hands.onResults((res) => this._handleResults(res));
-      }
+    this.ws.onmessage = (event) => {
+      this._handleMessage(JSON.parse(event.data));
+    };
 
-      this._loop();
-    } catch (err) {
-      this.onStateChange("error");
-      this.onError(err.message);
-    }
+    this.ws.onerror = () => {
+      this.onError("WebSocket connection to /ws/gestures failed.");
+      this.stop();
+    };
+
+    this.ws.onclose = () => {
+      this.ws = null;
+      this.cursorEl.hidden = true;
+      this._clearHover();
+      this.onStateChange("idle");
+    };
   }
 
   stop() {
-    if (this.rafId) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
+    if (this.ws) {
+      this.ws.close();
+      this.ws = null;
     }
-    if (this.mediaStream) {
-      for (const track of this.mediaStream.getTracks()) {
-        track.stop();
-      }
-      this.mediaStream = null;
-    }
-    this.videoEl.srcObject = null;
     this.cursorEl.hidden = true;
     this._clearHover();
     this.trail = [];
