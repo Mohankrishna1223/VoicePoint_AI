@@ -1,79 +1,134 @@
-const paths = [[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[17,0]]
-const idle = [[.42,.91],[.31,.78],[.22,.63],[.14,.52],[.08,.41],[.34,.45],[.32,.32],[.31,.19],[.3,.09],[.48,.42],[.48,.27],[.48,.14],[.48,.04],[.61,.46],[.63,.32],[.65,.21],[.67,.13],[.73,.53],[.76,.42],[.8,.33],[.83,.26]]
-const labels = {absent:'Show your hand', rest:'Hand detected', point:'Pointing', hold:'Pinching', click:'Clicked', scroll:'Scrolling'}
+const paths=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[17,0]]
+const clamp=x=>Math.min(1,Math.max(0,x))
+
+export class Fingers {
+  constructor(){this.lastTap=-Infinity;this.reset()}
+  reset(){this.up=null;this.point=null;this.anchor=null;this.last=-Infinity;this.armed=false}
+  update(p,now=performance.now()) {
+    if(now-this.last>400 || p.length!==21) this.reset()
+    if(p.length!==21) return {}
+    this.last=now
+    const distance=(a,b)=>Math.hypot(p[a][0]-p[b][0],p[a][1]-p[b][1])
+    const size=distance(0,9)
+    if(size<.07){this.reset();return {}}
+    const up=[8,12,16,20].map(i=>p[i-2][1]-p[i][1]>.1*size)
+    const gap=distance(4,8)/size
+    const old=this.up
+    this.up=up
+    if(up[2]||up[3]){this.reset();return {}}
+    const click=action=>{
+      this.armed=false
+      this.lastTap=now
+      this.anchor=null
+      return {point:this.point,action}
+    }
+    if(this.armed && now-this.lastTap>550 && old){
+      if(gap<.30 && old[0] && !old[1]) return click('click')
+      if(old[0] && !up[0] && old[1]===up[1]) return click('click')
+      if(old[1] && !up[1] && up[0] && old[0]) return click('right click')
+    }
+    if(!up[0]) {this.armed=false;this.anchor=null;return {}}
+    if(up[1]){
+      this.anchor??=p[9][1]
+      const dy=p[9][1]-this.anchor
+      if(Math.abs(dy)>.065){
+        this.armed=false
+        return {point:this.point,action:dy>0?'scroll down':'scroll up',value:'1'}
+      }
+    } else this.anchor=null
+    if(gap>.46){
+      const target=p[8].map(n=>clamp((n-.15)/.7))
+      this.point=this.point?target.map((n,i)=>this.point[i]+.38*(n-this.point[i])):target
+      if(old?.[0] && old[1]===up[1] && now-this.lastTap>550)this.armed=true
+    }
+    return {point:this.point}
+  }
+}
 
 export class GestureAgent {
-  constructor(state, send) {
-    this.state = state
-    this.send = send
-    this.video = document.querySelector('video')
-    this.overlay = document.querySelector('#skeleton').getContext('2d')
-    const canvas = document.createElement('canvas')
-    canvas.width = 480
-    canvas.height = 360
-    this.ctx = canvas.getContext('2d')
+  constructor(send,status) {
+    this.send=send
+    this.status=status
+    this.video=document.querySelector('video')
+    this.overlay=document.querySelector('#skeleton').getContext('2d')
+    this.cursor=document.querySelector('#cursor')
+    const canvas=document.createElement('canvas')
+    canvas.width=480
+    canvas.height=360
+    this.ctx=canvas.getContext('2d')
     this.ctx.setTransform(-1,0,0,1,480,0)
-    this.draw(idle)
   }
-  draw(points) {
-    const c = this.overlay
+  draw(points){
+    const c=this.overlay
     c.clearRect(0,0,480,360)
-    if (!points) return
-    c.strokeStyle = points === idle ? '#bacad4' : '#64ffdf'
-    c.lineWidth = 6
-    for (const path of paths) {
+    if(!points.length) return
+    c.strokeStyle='#5fffe0'
+    c.lineWidth=4
+    for(const path of paths){
       c.beginPath()
-      for (const index of path) c.lineTo(points[index][0]*480,points[index][1]*360)
+      for(const i of path)c.lineTo(points[i][0]*480,points[i][1]*360)
       c.stroke()
     }
-    c.fillStyle = points === idle ? '#94acbb' : 'white'
-    for (const [x,y] of points) {
+    c.fillStyle='white'
+    for(const [x,y] of points){
       c.beginPath()
-      c.arc(x*480,y*360,10,0,Math.PI*2)
+      c.arc(x*480,y*360,6,0,Math.PI*2)
       c.fill()
     }
   }
-  async start() {
-    const token = this.token = Symbol()
-    this.state(true,'Starting…')
+  async start(){
+    const id=this.running=Symbol()
+    const fingers=new Fingers()
+    document.querySelector('#camera').setAttribute('aria-pressed','true')
+    this.status('Starting camera…')
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({video:{width:640,height:480}})
-      if (token !== this.token) return stream.getTracks().forEach(t=>t.stop())
-      this.video.srcObject = stream
-      stream.getVideoTracks()[0].onended = () => {
-        if (token === this.token) this.stop('Camera disconnected')
-      }
+      const stream=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480}})
+      if(this.running!==id) return stream.getTracks().forEach(t=>t.stop())
+      this.video.srcObject=stream
+      stream.getVideoTracks()[0].onended=()=>{if(this.running===id)this.stop('Camera disconnected')}
       await this.video.play()
-      if (token !== this.token) return
-      this.video.hidden = false
-      this.frame()
-    } catch {
-      if (token === this.token) this.stop('Check camera access')
-    }
+      if(this.running!==id)return
+      document.querySelector('#preview').hidden=false
+      const ws=this.ws=new WebSocket('ws://'+location.host+'/ws/gestures')
+      const frame=()=>{
+        if(this.running!==id)return
+        this.ctx.drawImage(this.video,0,0,480,360)
+        this.ctx.canvas.toBlob(blob=>{
+          if(this.running===id && blob && ws.readyState===1)ws.send(blob)
+        },'image/jpeg',.78)
+      }
+      ws.onopen=()=>{if(this.running===id){this.status('Point with your index finger');frame()}}
+      ws.onclose=()=>{if(this.running===id)this.stop('Hand tracking disconnected. Try again.')}
+      ws.onmessage=async event=>{
+        if(this.running!==id)return
+        const points=JSON.parse(event.data)
+        this.draw(points)
+        const {point,action,value}=fingers.update(points)
+        this.cursor.hidden=!point
+        try {
+          if(point){
+            const x=point[0]*(innerWidth-1),y=point[1]*(innerHeight-1)
+            this.cursor.style.transform='translate('+x+'px,'+y+'px)'
+            if(document.hasFocus() && document.visibilityState==='visible'){
+              if(action==='click')document.elementFromPoint(x,y)?.closest('button')?.click()
+              else if(action==='right click')document.querySelector('#meo').click()
+            } else {
+              await this.send('point',point.join(','))
+              if(action && this.running===id)await this.send(action,value)
+            }
+          }
+        } catch(error){this.status(error.message)}
+        frame()
+      }
+    }catch{if(this.running===id)this.stop('Allow camera access in Chrome.')}
   }
-  // One frame in flight keeps stale gestures out of the command queue.
-  frame() {
-    const token = this.token
-    if (!token || !this.video.srcObject) return
-    this.ctx.drawImage(this.video,0,0,480,360)
-    this.ctx.canvas.toBlob(blob=>{
-      if (token !== this.token) return
-      if (blob) this.send(blob)
-      else this.stop('Frame unavailable')
-    },'image/jpeg',.78)
-  }
-  receive(result) {
-    if (!this.token) return
-    this.draw(result.landmarks)
-    this.state(true,labels[result.mode])
-    this.frame()
-  }
-  stop(label = 'Camera off') {
-    this.token = null
+  stop(message='Camera off'){
+    this.running=null
+    this.ws?.close()
     this.video.srcObject?.getTracks().forEach(t=>t.stop())
-    this.video.srcObject = null
-    this.video.hidden = true
-    this.draw(idle)
-    this.state(false,label)
+    this.video.srcObject=null
+    this.cursor.hidden=document.querySelector('#preview').hidden=true
+    document.querySelector('#camera').setAttribute('aria-pressed','false')
+    this.status(message)
   }
 }

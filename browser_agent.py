@@ -1,148 +1,190 @@
+"""Windows adapter for the Chrome window in front. Never execute user-supplied key sequences."""
+import ctypes
+import os
 import re
+import subprocess
+import time
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from playwright.async_api import async_playwright, Error
-
-SITES = {name: f"https://www.{domain}" for name, domain in {
-    "google": "google.com", "youtube": "youtube.com", "wikipedia": "wikipedia.org",
-    "github": "github.com", "reddit": "reddit.com",
-    "maps": "google.com/maps", "bing": "bing.com"
-}.items()}
-SITES["gmail"] = "https://mail.google.com"
-
-CURSOR = """([x,y,click]) => {
-  let dot = document.getElementById('voicepoint-pointer')
-  if (!dot) {
-    dot = document.createElement('div')
-    dot.id = 'voicepoint-pointer'
-    dot.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647;pointer-events:none;border-radius:50%;width:17px;height:17px;border:3px solid white;box-shadow:0 0 0 5px #15bbaa66,0 2px 9px #0005;transition:transform 65ms linear'
-    document.documentElement.append(dot)
-  }
-  dot.style.background = click ? '#ff9158' : '#009e93'
-  dot.style.transform = 'translate('+x+'px,'+y+'px) translate(-50%,-50%)'
-  clearTimeout(window.__vpTimer)
-  window.__vpTimer = setTimeout(()=>dot.remove(),800)
-}"""
+KEYS = {
+    "new tab": "{Ctrl}t", "close tab": "{Ctrl}w", "reopen tab": "{Ctrl}{Shift}t",
+    "next tab": "{Ctrl}{Tab}", "previous tab": "{Ctrl}{Shift}{Tab}",
+    "back": "{Alt}{Left}", "forward": "{Alt}{Right}", "reload": "{Ctrl}r",
+    "zoom in": "{Ctrl}=", "zoom out": "{Ctrl}-", "reset zoom": "{Ctrl}0",
+    "address bar": "{Ctrl}l", "full screen": "{F11}", "select word": "{Ctrl}{Shift}{Right}",
+    "select line": "{Home}{Shift}{End}", "delete word": "{Ctrl}{Backspace}",
+    "scroll to top": "{Ctrl}{Home}", "scroll to bottom": "{Ctrl}{End}",
+    "page up": "{PageUp}", "page down": "{PageDown}", "shift tab": "{Shift}{Tab}",
+    "copy": "{Ctrl}c", "paste": "{Ctrl}v", "cut": "{Ctrl}x", "select all": "{Ctrl}a",
+    "undo": "{Ctrl}z", "redo": "{Ctrl}y", "find": "{Ctrl}f",
+    **{key: "{" + key.title() + "}" for key in
+       "enter esc tab backspace space delete home end left right up down".split()},
+}
+SITES = {
+    "gmail": "mail.google.com", "maps": "maps.google.com", "googlemaps": "maps.google.com",
+    "googlemeet": "meet.google.com", "googledrive": "drive.google.com", "wikipedia": "wikipedia.org",
+    "whatsapp": "web.whatsapp.com", "spotify": "open.spotify.com", "amazon": "amazon.in",
+}
+NUMBERS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
 
 
-def parse(raw):
-    phrase = raw.strip().rstrip(".,!?").strip()
-    key = phrase.lower()
-    if key in {"click", "open this", "select", "click here"}:
-        return "click", None
-    if key in {"go back", "back", "forward", "go forward", "reload", "refresh",
-               "scroll up", "scroll down", "scroll to top", "scroll to bottom",
-               "new tab", "next tab", "previous tab", "press enter", "pause controls"}:
-        return key.removeprefix("go "), None
-    match = re.fullmatch(r"(search for|search|find|look up|open|type|click)\s+(.+)", phrase, re.I)
-    if match:
-        action, value = match[1].lower(), match[2].strip()
-        if action == "open":
-            site = SITES.get(value.lower().replace(" ", ""))
-            if site:
-                return "goto", site
-        elif action == "type":
-            return "type", raw.strip()[5:].strip()
-        elif action == "click":
-            return "label", value
-        else:
-            return "goto", "https://www.google.com/search?q=" + quote_plus(value)
-    raise ValueError("Try “Open YouTube”, “Search for …” or “Scroll down”.")
+def destination(name):
+    compact = re.sub(r"\s+", "", re.sub(r"\b(?:dot|period)\b", ".", name.lower()))
+    compact = compact.replace("'", "")
+    domain = SITES.get(compact, compact if "." in compact else compact + ".com")
+    if len(domain) > 253 or not re.fullmatch(r"([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain):
+        raise ValueError("Say a website name or a domain.")
+    return "https://" + domain + "/"
 
 
-class BrowserAgent:
-    def __init__(self, headless=False):
-        self.headless = headless
-        self.driver = self.browser = self.page = self.xy = None
+def match_tab(names, target):
+    target = target.lower()
+    if target in NUMBERS:
+        target = str(NUMBERS.index(target))
+    if target in ("first", "last"):
+        target = "1" if target == "first" else str(len(names))
+    if target.isdecimal():
+        if 1 <= int(target) <= len(names):
+            return int(target) - 1
+        raise ValueError("Tab number out of range.")
+    key = re.sub(r"\W", "", target)
+    matches = [i for i, name in enumerate(names) if key and key in re.sub(r"\W", "", name.lower())]
+    if len(matches) != 1:
+        raise ValueError("Several tabs match. Say a number." if matches else "No matching tab.")
+    return matches[0]
 
-    async def start(self):
-        self.driver = await async_playwright().start()
-        for channel in ("chrome", "msedge"):
-            try:
-                self.browser = await self.driver.chromium.launch(
-                    channel=channel, headless=self.headless, chromium_sandbox=True)
-                break
-            except Error:
-                if channel == "msedge":
-                    raise ValueError("Chrome or Edge could not start. Check your browser installation.")
-        self.context = await self.browser.new_context(no_viewport=True)
-        self.context.set_default_timeout(3500)
-        self.context.on("page", self.select)
-        await self.new_tab()
 
-    def select(self, page):
-        self.page = page
-        self.xy = None
+def chrome_windows(auto):
+    pids = {p.pid for p in auto.GetProcesses(False) if p.exeName.lower() == "chrome.exe"}
+    return [w for w in auto.GetRootControl().GetChildren()
+            if w.ClassName == "Chrome_WidgetWin_1" and w.ProcessId in pids]
 
-    async def sync_tab(self):
-        pages = self.context.pages
-        if self.page.is_closed():
-            self.select(pages[-1])
-        if len(pages) > 1 and await self.page.evaluate("document.hidden"):
-            for page in pages:
-                if page != self.page and await page.evaluate("!document.hidden"):
-                    self.select(page)
-                    break
 
-    async def new_tab(self):
-        page = await self.context.new_page()
-        await page.route("https://voicepoint.invalid/", lambda route: route.fulfill(path=Path(__file__).with_name("start.html"), content_type="text/html"))
-        await page.goto("https://voicepoint.invalid/")
-        await page.bring_to_front()
+def tab_items(root):
+    for node in root.GetChildren():
+        role = node.ControlTypeName
+        if role == "TabItemControl":
+            yield node
+        elif role not in {"DocumentControl", "ToolBarControl", "MenuControl"}:
+            yield from tab_items(node)
 
-    async def close(self):
-        try:
-            if self.browser:
-                await self.browser.close()
-        finally:
-            if self.driver:
-                await self.driver.stop()
 
-    async def point(self, xy, click=False):
-        page = self.page
-        width, height = await page.evaluate("[innerWidth,innerHeight]")
-        x, y = xy[0]*(width-1), xy[1]*(height-1)
-        await page.mouse.move(x, y)
-        await page.evaluate(CURSOR, [x, y, click])
-        self.xy = xy
-        if click:
-            await page.mouse.click(x, y)
-            self.xy = None
+def launch(url):
+    for folder in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        path = Path(os.environ.get(folder, "")) / "Google/Chrome/Application/chrome.exe"
+        if path.is_absolute() and path.is_file():
+            subprocess.Popen([str(path), url])
+            return
+    raise ValueError("Chrome installation not found.")
 
-    async def execute(self, action, value=None):
-        p = self.page
-        if action == "goto":
-            await p.goto(value, wait_until="commit", timeout=12000)
-        elif action == "back":
-            await p.go_back(wait_until="commit")
-        elif action == "forward":
-            await p.go_forward(wait_until="commit")
-        elif action in ("refresh", "reload"):
-            await p.reload(wait_until="commit")
-        elif action in ("scroll up", "scroll down"):
-            await p.mouse.wheel(0, 540 if action.endswith("down") else -540)
-        elif action in ("scroll to top", "scroll to bottom"):
-            await p.keyboard.press("Home" if action.endswith("top") else "End")
-        elif action == "type":
-            if not await p.evaluate("document.activeElement.matches('input,textarea,[contenteditable=true]')"):
-                raise ValueError("Select a text field first.")
-            await p.keyboard.insert_text(value)
-        elif action == "press enter":
-            await p.keyboard.press("Enter")
-        elif action == "label":
-            await p.get_by_text(value, exact=True).click()
-        elif action == "click":
-            if not self.xy:
-                raise ValueError("Point at a target first.")
-            await self.point(self.xy, True)
-        elif action == "new tab":
-            await self.new_tab()
-        elif action in ("next tab", "previous tab"):
-            pages = self.context.pages
-            step = 1 if action == "next tab" else -1
-            self.select(pages[(pages.index(p)+step) % len(pages)])
-            await self.page.bring_to_front()
-        else:
-            raise ValueError("Unsupported action")
-        self.xy = None
+
+def perform(command, value="", *, only_window=None):
+    if command == "open":
+        return launch(destination(value))
+    if command == "search":
+        return launch("https://www.google.com/search?q=" + quote_plus(value))
+    if command == "chrome":
+        return launch("chrome://newtab/")
+    import uiautomation as auto
+
+    with auto.UIAutomationInitializerInThread():
+        windows = chrome_windows(auto)
+        if only_window is not None:
+            windows = [w for w in windows if w.NativeWindowHandle == only_window]
+        if not windows:
+            if command == "new tab" and only_window is None:
+                return launch("chrome://newtab/")
+            raise ValueError("Open Google Chrome first.")
+        win = windows[0]
+
+        def guard():
+            if auto.GetForegroundWindow() != win.NativeWindowHandle:
+                raise ValueError("Focus Chrome and try again.")
+
+        if command in {"switch", "close"}:
+            numbered = value.isdecimal() or value in NUMBERS + ["first", "last"]
+            tabs = [(w, t) for w in (windows[:1] if numbered else windows) for t in tab_items(w)]
+            win, tab = tabs[match_tab([t.Name for w, t in tabs], value)]
+            win.SetActive()
+            guard()
+            selection = tab.GetSelectionItemPattern()
+            selection.Select()
+            if not selection.IsSelected:
+                raise ValueError("Could not select the tab.")
+            if command == "switch":
+                return
+            command = "close tab"
+
+        guard()
+        if command == "close tab" and "Meo • VoicePoint" in win.Name:
+            raise ValueError("Keep the voice launcher open. Choose another tab.")
+        if command in KEYS:
+            return auto.SendKeys(KEYS[command], waitTime=0.05)
+        if command in {"type", "find text"}:
+            if command == "find text":
+                auto.SendKeys(KEYS["find"])
+            if any(ord(c) < 32 for c in value):
+                raise ValueError("Use one line of text.")
+            for char in value:
+                guard()
+                auto.SendUnicodeChar(char)
+            return
+
+        def inside(x, y):
+            guard()
+            hwnd = ctypes.windll.user32.WindowFromPoint(ctypes.wintypes.POINT(x, y))
+            if ctypes.windll.user32.GetAncestor(hwnd, 2) != win.NativeWindowHandle:
+                raise ValueError("Keep the pointer over Chrome.")
+
+        x, y = auto.GetCursorPos()
+        bounds = win.BoundingRectangle
+        if command == "label":
+            doc = win.DocumentControl()
+            if not doc.Exists(0.4):
+                raise ValueError("Open a webpage first.")
+            results = [node for node, _ in auto.WalkControl(doc)
+                       if node.ControlTypeName in {"ButtonControl", "HyperlinkControl", "EditControl",
+                                                  "CheckBoxControl", "RadioButtonControl"}
+                       and node.Name.casefold() == value.casefold() and not node.IsOffscreen]
+            if len(results) != 1:
+                raise ValueError("Choose a unique visible button, link or field.")
+            x, y, ok = results[0].GetClickablePoint()
+            if not ok:
+                raise ValueError("That target is not clickable.")
+            command = "click"
+        if command in {"click", "right click", "double click"}:
+            for _ in range(2 if command == "double click" else 1):
+                inside(x, y)
+                (auto.RightClick if command == "right click" else auto.Click)(x, y, waitTime=.05)
+            return
+        if command == "point":
+            a, b = map(float, value.split(","))
+            if not (0 <= a <= 1 and 0 <= b <= 1):
+                raise ValueError("Invalid coordinates.")
+            x = round(bounds.left + 10 + (bounds.width() - 20) * a)
+            y = round(bounds.top + 10 + (bounds.height() - 20) * b)
+            inside(x, y)
+            return auto.SetCursorPos(x, y)
+        if command == "center mouse" or command in {"scroll up", "scroll down"}:
+            if command == "center mouse" or not bounds.contains(x, y):
+                x, y = bounds.xcenter(), bounds.ycenter()
+                inside(x, y)
+                auto.SetCursorPos(x, y)
+            inside(x, y)
+            if command != "center mouse":
+                (auto.WheelUp if command == "scroll up" else auto.WheelDown)(int(value or 4), .01, 0)
+            return
+        move = re.fullmatch(r"(move|drag) (up|down|left|right)", command)
+        if move:
+            step = int(value or 100)
+            if not 1 <= step <= 2000:
+                raise ValueError("Choose a distance between 1 and 2000 pixels.")
+            dx, dy = {"up": (0,-1), "down": (0,1), "left": (-1,0), "right": (1,0)}[move[2]]
+            inside(x, y)
+            end = (x + step*dx, y + step*dy)
+            inside(*end)
+            if move[1] == "drag":
+                return auto.DragDrop(x, y, *end)
+            return auto.MoveTo(*end)
+        raise ValueError("Unknown command.")
