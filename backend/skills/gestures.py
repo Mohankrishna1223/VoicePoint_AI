@@ -1,5 +1,4 @@
 import time
-from pathlib import Path
 
 import cv2
 import mediapipe as mp
@@ -8,13 +7,16 @@ from mediapipe.tasks.python import BaseOptions
 from mediapipe.tasks.python.vision import HandLandmarker, HandLandmarkerOptions, RunningMode
 
 
+from backend.config import HAND_MODEL
+
+
 class OpenCVGestureTracker:
     def __init__(self):
-
         self.model = HandLandmarker.create_from_options(HandLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(Path(__file__).with_name("hand_landmarker.task"))),
+            base_options=BaseOptions(model_asset_path=str(HAND_MODEL)),
             running_mode=RunningMode.VIDEO, num_hands=1,
-            min_hand_detection_confidence=.65, min_tracking_confidence=.6))
+            min_hand_detection_confidence=.45, min_hand_presence_confidence=.45,
+            min_tracking_confidence=.45))
         self.timestamp = 0
 
     def process(self, data):

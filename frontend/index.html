@@ -2,64 +2,39 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Meo • VoicePoint</title>
-<style>
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-body{margin:0;background:radial-gradient(ellipse at center,#182638,#090d15 68%);color:#ebf5ff;font:16px system-ui;min-height:100svh;display:grid;place-items:center}
-main{text-align:center;width:min(92vw,420px);padding:36px 0}
-button{border:1px solid #ffffff26;color:inherit;background:#ffffff09;padding:13px 21px;border-radius:32px;cursor:pointer;font:600 15px system-ui;transition:background .2s,transform .2s}
-button:hover{transform:translateY(-2px);background:#ffffff18}
-button:focus-visible{outline:3px solid #71ecd7}
-button[aria-pressed=true]{background:#7ef3d9;color:#07151b}
-#meo{border:0;background:none;padding:6px}
-#meo svg{width:142px;overflow:visible;animation:float 4s ease-in-out infinite;filter:drop-shadow(0 10px 32px #51dfbe33)}
-#eyes{transform-origin:70px 62px;animation:blink 5s infinite}
-main:has([aria-pressed=true]) #meo svg{filter:drop-shadow(0 0 27px #51dfbe77)}
-@keyframes float{50%{transform:translateY(-9px) rotate(-3deg)}}
-@keyframes blink{0%,45%,51%,100%{transform:scaleY(1)}48%{transform:scaleY(.08)}}
-h1{font-size:34px;letter-spacing:-1.4px;margin:6px 0}
-p{color:#b5c8d9;line-height:1.6;margin:6px 0 24px}
-#heard{display:block;color:#7ef3d9;overflow-wrap:anywhere;margin:-12px 0 20px;font-size:14px}
-#heard:empty{display:none}
-#once{margin:5px 0}
-form{display:flex;gap:8px;margin:15px auto 0;max-width:330px}
-input{min-width:0;flex:1;border:1px solid #ffffff26;border-radius:22px;background:#080f1d;color:inherit;font:inherit;padding:8px 16px}
-form button{padding:10px 18px}
-small{display:block;font-size:13px;line-height:1.6;color:#96adbf;margin:20px auto 0;max-width:324px}
-#controls{animation:enter .28s ease}
-@keyframes enter{from{opacity:0;transform:translateY(8px)}}
-#preview{position:relative;width:min(240px,100%);aspect-ratio:4/3;margin:20px auto 0}
-canvas,video{position:absolute;inset:0;width:100%;height:100%;border-radius:20px}
-video{transform:scaleX(-1)}
-#cursor{position:fixed;pointer-events:none;left:-9px;top:-9px;width:18px;height:18px;background:#67efd0;border:2px solid white;box-shadow:0 0 0 7px #67efd035;border-radius:50%;transition:transform 70ms linear}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-</style>
-<script type="module" src="/frontend/voice-agent.js?v=2"></script>
+<link rel="stylesheet" href="/frontend/style.css">
+<script type="module" src="/frontend/app.js"></script>
 </head>
 <body>
+<header><strong>VoicePoint</strong><span id="voiceState">Starting</span></header>
 <main>
-<button id="meo" aria-label="Toggle Meo controls" aria-expanded="true" aria-controls="controls">
-<svg viewBox="0 0 140 118" aria-hidden="true">
+<div id="meo"><svg viewBox="0 0 140 118" aria-hidden="true">
 <defs><linearGradient id="fur" x2="0.6" y2="1"><stop stop-color="#d3fff7"/><stop offset="1" stop-color="#57d5c4"/></linearGradient></defs>
 <path d="M14 52Q6 3 20 6L48 25Q70 20 92 25L120 6Q134 3 126 52Q142 109 70 109Q-2 109 14 52" fill="url(#fur)"/>
 <rect x="23" y="36" width="94" height="59" rx="28" fill="#102031"/>
 <g id="eyes" fill="#8bffe4"><rect x="44" y="52" width="10" height="20" rx="5"/><rect x="86" y="52" width="10" height="20" rx="5"/></g>
 <path d="M61 73Q66 79 70 73Q74 79 79 73" fill="none" stroke="#8bffe4" stroke-width="3" stroke-linecap="round"/>
-</svg></button>
-<h1>Hey Meo</h1>
-<p id="status" role="status">Turn on voice, then say “Hey Meo, new tab.”</p>
+</svg></div>
+<h1>Hey Jarvis</h1>
+<span id="agent">Standby</span>
+<p id="status" role="status">Starting voice… Allow microphone access if Chrome asks.</p>
 <output id="heard"></output>
-<div id="controls">
-<button id="voice" aria-pressed="false">Voice</button>
-<button id="once" hidden>Speak once</button>
-<button id="camera" aria-pressed="false">Gestures</button>
-<form id="manual"><input aria-label="Chrome command" placeholder="Type a command" maxlength="500" autocomplete="off" required><button>Run</button></form>
+<form id="command">
+  <input id="prompt" aria-label="Browser command" placeholder="Try “open YouTube”" maxlength="600" autocomplete="off" required>
+  <button type="submit">Run</button>
+</form>
+<nav aria-label="Quick commands">
+  <button id="overview">Workspace overview</button>
+  <button id="gestures">Enable gestures</button>
+  <button id="stop">Stop</button>
+</nav>
+<p id="guide">Point to move · Pinch to click · Two fingers to scroll</p>
+<section id="results" hidden aria-label="Chrome results"></section>
 <div id="preview" hidden><video playsinline muted></video><canvas id="skeleton" width="480" height="360"></canvas></div>
-<small>Keep this tab open in Chrome. Press Esc here to pause. Speech may use an online service. Camera frames stay on this device.</small>
-</div>
 </main>
+<footer><span>Camera · <span id="cameraState">Off</span></span><span>Speech may use Chrome’s online service. Press Esc to mute.</span></footer>
 <div id="cursor" hidden></div>
 </body>
 </html>

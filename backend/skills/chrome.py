@@ -5,78 +5,13 @@ import os
 import re
 import subprocess
 import time
+import json
 from pathlib import Path
 from urllib.parse import quote_plus
 
-KEYS = {
-    "new tab": "{Ctrl}t", "close tab": "{Ctrl}w", "reopen tab": "{Ctrl}{Shift}t",
-    "next tab": "{Ctrl}{Tab}", "previous tab": "{Ctrl}{Shift}{Tab}",
-    "back": "{Alt}{Left}", "forward": "{Alt}{Right}", "reload": "{Ctrl}r",
-    "zoom in": "{Ctrl}=", "zoom out": "{Ctrl}-", "reset zoom": "{Ctrl}0",
-    "address bar": "{Ctrl}l", "full screen": "{F11}", "select word": "{Ctrl}{Shift}{Right}",
-    "select line": "{Home}{Shift}{End}", "delete word": "{Ctrl}{Backspace}",
-    "scroll to top": "{Ctrl}{Home}", "scroll to bottom": "{Ctrl}{End}",
-    "page up": "{PageUp}", "page down": "{PageDown}", "shift tab": "{Shift}{Tab}",
-    "copy": "{Ctrl}c", "paste": "{Ctrl}v", "cut": "{Ctrl}x", "select all": "{Ctrl}a",
-    "undo": "{Ctrl}z", "redo": "{Ctrl}y", "find": "{Ctrl}f",
-    **{key: "{" + key.title() + "}" for key in
-       "enter esc tab backspace space delete home end left right up down".split()},
-}
-SITES = {
-    "gmail": "mail.google.com", "maps": "maps.google.com", "googlemaps": "maps.google.com",
-    "googlemeet": "meet.google.com", "googledrive": "drive.google.com", "wikipedia": "wikipedia.org",
-    "whatsapp": "web.whatsapp.com", "spotify": "open.spotify.com", "amazon": "amazon.in",
-}
-NUMBERS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
-
-
-def destination(name):
-    compact = re.sub(r"\s+", "", re.sub(r"\b(?:dot|period)\b", ".", name.lower()))
-    compact = compact.replace("'", "")
-    domain = SITES.get(compact, compact if "." in compact else compact + ".com")
-    if len(domain) > 253 or not re.fullmatch(r"([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain):
-        raise ValueError("Say a website name or a domain.")
-    return "https://" + domain + "/"
-
-
-def match_tab(names, target):
-    target = target.lower()
-    if target in NUMBERS:
-        target = str(NUMBERS.index(target))
-    if target in ("first", "last"):
-        target = "1" if target == "first" else str(len(names))
-    if target.isdecimal():
-        if 1 <= int(target) <= len(names):
-            return int(target) - 1
-        raise ValueError("Tab number out of range.")
-    key = re.sub(r"\W", "", target)
-    matches = [i for i, name in enumerate(names) if key and key in re.sub(r"\W", "", name.lower())]
-    if len(matches) != 1:
-        raise ValueError("Several tabs match. Say a number." if matches else "No matching tab.")
-    return matches[0]
-
-
-def chrome_windows(auto):
-    from comtypes import COMError
-    pids = {p.pid for p in auto.GetProcesses(False) if p.exeName.lower() == "chrome.exe"}
-    windows = []
-    for w in auto.GetRootControl().GetChildren():
-        try:
-            if w.ProcessId in pids and w.ClassName == "Chrome_WidgetWin_1":
-                windows.append(w)
-        except (COMError, OSError):
-            # Transient windows may disappear between enumeration and access.
-            continue
-    return windows
-
-
-def tab_items(root):
-    for node in root.GetChildren():
-        role = node.ControlTypeName
-        if role == "TabItemControl":
-            yield node
-        elif role not in {"DocumentControl", "ToolBarControl", "MenuControl"}:
-            yield from tab_items(node)
+from .keyboard import KEYS
+from .sites import SEARCH_URLS, destination
+from .tabs import NUMBERS, chrome_windows, match_tab, tab_items
 
 
 def launch(url):
@@ -91,8 +26,11 @@ def launch(url):
 def perform(command, value="", *, only_window=None):
     if command == "open":
         return launch(destination(value))
-    if command == "search":
-        return launch("https://www.google.com/search?q=" + quote_plus(value))
+    if command == "search" or command.startswith("search:"):
+        provider = command.partition(":")[2] or "google"
+        if provider not in SEARCH_URLS:
+            raise ValueError("Unknown search provider.")
+        return launch(SEARCH_URLS[provider] + quote_plus(value))
     if command == "chrome":
         return launch("chrome://newtab/")
     import uiautomation as auto
@@ -180,16 +118,51 @@ def perform(command, value="", *, only_window=None):
 
         x, y = auto.GetCursorPos()
         bounds = win.BoundingRectangle
-        if command == "label":
+        if command == "list tabs":
+            return [t.Name for t in tab_items(win)]
+        if command in {"label", "show controls", "choose", "read page"}:
             title = win.Name.casefold()
             doc = win.DocumentControl(Compare=lambda node, depth: not node.IsOffscreen and
                                       node.BoundingRectangle.width() > 0 and bool(node.Name) and node.Name.casefold() in title)
             if not doc.Exists(1):
                 raise ValueError("Open a webpage first.")
-            results = [node for node, _ in auto.WalkControl(doc)
-                       if node.ControlTypeName in {"ButtonControl", "HyperlinkControl", "EditControl",
-                                                  "CheckBoxControl", "RadioButtonControl"}
-                       and node.Name.casefold() == value.casefold() and not node.IsOffscreen]
+            results = []
+            items = []
+            started = time.monotonic()
+            for node, _ in auto.WalkControl(doc):
+                if time.monotonic()-started > 6:
+                    if command == "label":
+                        raise ValueError("Page too large to match safely. Try show controls.")
+                    break
+                kind = node.ControlTypeName
+                if command == "read page":
+                    if kind == "TextControl" and not node.IsOffscreen and node.Name:
+                        items.append(node.Name[:400])
+                    if len(items) >= 20:
+                        break
+                    continue
+                if kind not in {"ButtonControl", "HyperlinkControl", "EditControl",
+                                "CheckBoxControl", "RadioButtonControl", "ComboBoxControl"}:
+                    continue
+                if node.IsOffscreen or not node.IsEnabled or not node.Name:
+                    continue
+                if command == "label":
+                    if node.Name.casefold() == value.casefold():
+                        results.append(node)
+                    continue
+                token = json.dumps([win.NativeWindowHandle, doc.GetRuntimeId(), node.GetRuntimeId(), node.Name[:120]])
+                if command == "choose" and token == value:
+                    results.append(node)
+                    break
+                items.append({"name": node.Name[:120], "role": kind.removesuffix("Control"), "token": token})
+                if len(items) >= 30:
+                    break
+            if command in {"read page", "show controls"}:
+                if not items:
+                    raise ValueError("No accessible items found in view.")
+                return items
+            if command == "choose" and not results:
+                raise ValueError("The page changed. Say show controls again.")
             if len(results) != 1:
                 raise ValueError("Choose a unique visible button, link or field.")
             x, y, ok = results[0].GetClickablePoint()

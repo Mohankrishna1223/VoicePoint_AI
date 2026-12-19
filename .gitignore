@@ -29,6 +29,8 @@ env/
 # Environment variables
 .env
 .env.*
+!.env.example
+~$*.xlsx
 
 # IDE / Editors
 .vscode/
@@ -39,3 +41,4 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+.venv-adk/
