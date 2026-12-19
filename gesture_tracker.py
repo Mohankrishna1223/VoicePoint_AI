@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from pathlib import Path
 import time
 import cv2
@@ -32,16 +33,21 @@ class OpenCVGestureTracker:
         self.was_both_down = False
 
     def _process_frame(self, frame):
-        rgb = cv2.cvtColor(cv2.flip(frame, 1), cv2.COLOR_BGR2RGB)
+        flipped = cv2.flip(frame, 1)
+        rgb = cv2.cvtColor(flipped, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         result = self.landmarker.detect(mp_image)
+
+        small = cv2.resize(flipped, (320, 240))
+        _, buf = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 60])
+        frame_b64 = base64.b64encode(buf).decode("ascii")
 
         if not result.hand_landmarks:
             self.smooth_x = None
             self.smooth_y = None
             self.was_index_down = False
             self.was_both_down = False
-            return {"detected": False}
+            return {"detected": False, "frame": frame_b64}
 
         lm = result.hand_landmarks[0]
         raw_x = lm[8].x
@@ -78,6 +84,7 @@ class OpenCVGestureTracker:
 
         return {
             "detected": True,
+            "frame": frame_b64,
             "x": round(self.smooth_x, 4),
             "y": round(self.smooth_y, 4),
             "left_click": left_click,

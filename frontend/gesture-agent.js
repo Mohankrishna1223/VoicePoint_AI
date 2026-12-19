@@ -27,6 +27,7 @@ export class GestureAnimationAgent {
     this.ws = null;
     this.lastHoveredBtn = null;
     this.trail = [];
+    this.bgImage = new Image();
   }
 
   get isRunning() {
@@ -52,7 +53,6 @@ export class GestureAnimationAgent {
   _drawHandAnimation(landmarks) {
     const w = (this.canvasEl.width = 320);
     const h = (this.canvasEl.height = 240);
-    this.ctx.clearRect(0, 0, w, h);
 
     this.ctx.strokeStyle = "rgba(56, 189, 248, 0.75)";
     this.ctx.lineWidth = 2;
@@ -95,15 +95,30 @@ export class GestureAnimationAgent {
       return;
     }
 
+    if (data.frame) {
+      this.bgImage.onload = () => {
+        const w = (this.canvasEl.width = 320);
+        const h = (this.canvasEl.height = 240);
+        this.ctx.drawImage(this.bgImage, 0, 0, w, h);
+        if (data.landmarks) {
+          this._drawHandAnimation(data.landmarks);
+        }
+      };
+      this.bgImage.src = `data:image/jpeg;base64,${data.frame}`;
+    }
+
     if (!data.detected) {
-      this.ctx.clearRect(0, 0, this.canvasEl.width, this.canvasEl.height);
+      if (!data.frame) {
+        this.ctx.clearRect(0, 0, this.canvasEl.width, this.canvasEl.height);
+      }
       this.cursorEl.hidden = true;
       this._clearHover();
       this.trail = [];
       return;
     }
 
-    if (data.landmarks) {
+    if (!data.frame && data.landmarks) {
+      this.ctx.clearRect(0, 0, this.canvasEl.width, this.canvasEl.height);
       this._drawHandAnimation(data.landmarks);
     }
 
