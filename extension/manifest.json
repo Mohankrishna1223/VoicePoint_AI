@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "VoicePoint Dynamic Island",
+  "version": "1.0.0",
+  "description": "Displays the VoicePoint (Jarvis) Dynamic Island indicator across Chrome tabs.",
+  "permissions": ["tabs"],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "exclude_matches": [
+        "http://127.0.0.1:8000/*",
+        "http://localhost:8000/*"
+      ],
+      "js": ["island.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

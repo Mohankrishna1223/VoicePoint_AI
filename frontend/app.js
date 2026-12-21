@@ -320,3 +320,25 @@ voice.start()
 window.addEventListener('pointerdown',event=>{
   if(event.target!==$('restartVoice'))voice.resume()
 })
+;(()=>{
+  let statusWs=null
+  const sendState=()=>{
+    if(!statusWs || statusWs.readyState!==WebSocket.OPEN)return
+    const body=document.body.dataset
+    const label=$('agent')?.textContent
+    statusWs.send(JSON.stringify({
+      awake:Boolean(body.awake),
+      busy:Boolean(body.busy),
+      speaking:Boolean(body.speaking),
+      label:label && label!=='Standby'?label:'Jarvis'
+    }))
+  }
+  const connect=()=>{
+    const ws=statusWs=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/status')
+    ws.onopen=sendState
+    ws.onclose=()=>{if(statusWs===ws)statusWs=null;setTimeout(connect,2000)}
+  }
+  new MutationObserver(sendState).observe(document.body,{attributes:true,attributeFilter:['data-awake','data-busy','data-speaking']})
+  new MutationObserver(sendState).observe($('agent'),{childList:true,characterData:true,subtree:true})
+  connect()
+})()

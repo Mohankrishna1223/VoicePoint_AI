@@ -17,10 +17,60 @@ from backend.workflow import reset_session
 router = APIRouter()
 actions = asyncio.Lock()
 session = asyncio.Lock()
+_island_state = {"awake": False, "busy": False, "speaking": False, "label": "Jarvis"}
+_status_clients: set[WebSocket] = set()
 
 
 def local(headers):
     return headers.get("origin") == "http://" + headers["host"]
+
+
+def _is_extension_origin(headers):
+    origin = headers.get("origin", "")
+    host = headers.get("host", "").split(":")[0]
+    return host in {"127.0.0.1", "localhost"} and origin.startswith("chrome-extension://")
+
+
+async def _broadcast_island_state():
+    stale = []
+    for client in list(_status_clients):
+        try:
+            await client.send_json(_island_state)
+        except Exception:
+            stale.append(client)
+    for client in stale:
+        _status_clients.discard(client)
+
+
+@router.websocket("/ws/status")
+async def status_socket(ws: WebSocket):
+    is_launcher = local(ws.headers)
+    if not is_launcher and not _is_extension_origin(ws.headers):
+        await ws.close()
+        return
+    await ws.accept()
+    _status_clients.add(ws)
+    try:
+        await ws.send_json(_island_state)
+        while True:
+            data = await ws.receive_json()
+            if not is_launcher or not isinstance(data, dict):
+                continue
+            label = str(data.get("label", "Jarvis"))[:32].strip() or "Jarvis"
+            _island_state.update({
+                "awake": bool(data.get("awake")),
+                "busy": bool(data.get("busy")),
+                "speaking": bool(data.get("speaking")),
+                "label": label,
+            })
+            await _broadcast_island_state()
+    except (WebSocketDisconnect, ValueError, RuntimeError):
+        pass
+    finally:
+        _status_clients.discard(ws)
+        if is_launcher:
+            _island_state.update({"awake": False, "busy": False, "speaking": False, "label": "Jarvis"})
+            await _broadcast_island_state()
 
 
 class SpokenReply(BaseModel):
